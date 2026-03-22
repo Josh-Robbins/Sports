@@ -1,0 +1,43 @@
+services:
+  official-cbb-api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      OFFICIAL_CBB_APP_ENV: production
+      OFFICIAL_CBB_DB_PATH: /app/data/official_cbb.sqlite3
+      OFFICIAL_CBB_SNAPSHOTS_DIR: /app/data/snapshots
+      OFFICIAL_CBB_WATCH_SCHEDULER_ENABLED: "false"
+    volumes:
+      - official-cbb-data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=5).read()",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  official-cbb-watch-poller:
+    build: .
+    command: ["official-cbb-watch-poller"]
+    environment:
+      OFFICIAL_CBB_APP_ENV: production
+      OFFICIAL_CBB_DB_PATH: /app/data/official_cbb.sqlite3
+      OFFICIAL_CBB_SNAPSHOTS_DIR: /app/data/snapshots
+      OFFICIAL_CBB_WATCH_SCHEDULER_ENABLED: "true"
+    volumes:
+      - official-cbb-data:/app/data
+    restart: unless-stopped
+    depends_on:
+      official-cbb-api:
+        condition: service_healthy
+
+volumes:
+  official-cbb-data:
