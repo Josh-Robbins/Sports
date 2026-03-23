@@ -144,13 +144,13 @@ a {
   color: #ff9ca4;
   font-size: 0.72rem;
   font-weight: 700;
-  margin-bottom: var(--space-tight);
+  margin-bottom: 0.48rem;
 }
 
 .section-kicker,
 .mini-panel__label,
 .stat-tile__label {
-  margin-bottom: var(--space-tight);
+  margin-bottom: 0.38rem;
 }
 
 .header-title {
@@ -1302,6 +1302,14 @@ a {
   min-height: 44px;
   display: inline-flex;
   align-items: center;
+  --switch-height: 1.7rem;
+  --switch-width: 3rem;
+  --switch-thumb-size: 1.28rem;
+  --switch-track-label-padding: 0.2rem;
+}
+
+.mantine-Switch-label {
+  font-size: 0.96rem;
 }
 
 .board-stage {
@@ -1324,7 +1332,7 @@ a {
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
-  gap: 38px;
+  gap: 52px;
   min-height: var(--tree-height);
 }
 
@@ -1365,6 +1373,7 @@ a {
   font-weight: 700;
   letter-spacing: 0.08em;
   line-height: 1.1;
+  margin-bottom: 0.2rem;
   text-transform: uppercase;
 }
 
@@ -1460,6 +1469,11 @@ a {
   stroke: rgba(166, 184, 214, 0.4);
   stroke-dasharray: 10 8;
   opacity: 0.9;
+}
+
+.round-tree .matchup-card:hover,
+.round-tree .matchup-card.is-selected {
+  transform: none;
 }
 
 .detail-popup__backdrop {
@@ -1989,7 +2003,7 @@ a {
 
 @media (max-width: 75em) {
   .round-tree {
-    gap: 30px;
+    gap: 40px;
   }
 }
 
@@ -2023,7 +2037,7 @@ a {
   }
 
   .round-tree {
-    gap: 24px;
+    gap: 32px;
   }
 
   .round-tree__column-header {
@@ -2080,7 +2094,7 @@ a {
   }
 
   .round-tree {
-    gap: 16px;
+    gap: 20px;
   }
 
   .detail-row {

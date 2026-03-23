@@ -14,6 +14,7 @@ import { MatchupCard, type MatchupLayout } from "./matchup-card"
 const COLUMN_HEADER_HEIGHT = 72
 
 type ConnectorPath = {
+  id: string
   d: string
   tone: "continue" | "ended"
 }
@@ -49,6 +50,10 @@ function layoutHeight(layout: MatchupLayout): number {
   }
 }
 
+function cardCenter(rect: DOMRect): number {
+  return rect.top + (rect.height / 2)
+}
+
 function slotCenter(slotHeight: number, roundIndex: number, matchupIndex: number): number {
   return COLUMN_HEADER_HEIGHT
     + ((((2 ** roundIndex) - 1) * slotHeight) / 2)
@@ -60,105 +65,164 @@ function advancingName(matchup: Matchup): string {
   return matchup.predicted_winner.name
 }
 
-function rowCenter(card: HTMLElement, index: number): number {
-  const rows = Array.from(card.querySelectorAll<HTMLElement>(".matchup-team"))
-  const targetRow = rows[index]
+function roundCenters(rounds: Round[], slotHeight: number): number[][] {
+  return rounds.reduce<number[][]>((centers, round, roundIndex) => {
+    if (roundIndex === 0) {
+      centers.push(
+        round.matchups.map((_matchup, matchupIndex) => slotCenter(slotHeight, 0, matchupIndex))
+      )
+      return centers
+    }
 
-  if (!targetRow) {
-    const rect = card.getBoundingClientRect()
-    return rect.top + (rect.height / 2)
+    const previousCenters = centers[roundIndex - 1] ?? []
+    centers.push(
+      round.matchups.map((_matchup, matchupIndex) => {
+        const topCenter = previousCenters[matchupIndex * 2]
+        const bottomCenter = previousCenters[(matchupIndex * 2) + 1]
+
+        if (typeof topCenter === "number" && typeof bottomCenter === "number") {
+          return (topCenter + bottomCenter) / 2
+        }
+
+        return slotCenter(slotHeight, roundIndex, matchupIndex)
+      })
+    )
+    return centers
+  }, [])
+}
+
+function centersEqual(left: number[][], right: number[][]): boolean {
+  if (left.length !== right.length) {
+    return false
   }
 
-  const rowRect = targetRow.getBoundingClientRect()
-  return rowRect.top + (rowRect.height / 2)
+  return left.every((column, columnIndex) => {
+    const otherColumn = right[columnIndex]
+
+    if (!otherColumn || column.length !== otherColumn.length) {
+      return false
+    }
+
+    return column.every((value, valueIndex) => Math.abs(value - otherColumn[valueIndex]) < 0.5)
+  })
+}
+
+function heightsEqual(left: number[][], right: number[][]): boolean {
+  if (left.length !== right.length) {
+    return false
+  }
+
+  return left.every((column, columnIndex) => {
+    const otherColumn = right[columnIndex]
+
+    if (!otherColumn || column.length !== otherColumn.length) {
+      return false
+    }
+
+    return column.every((value, valueIndex) => Math.abs(value - otherColumn[valueIndex]) < 0.5)
+  })
+}
+
+function columnKicker(position: number, focusIndex: number, total: number): string {
+  if (total === 1) {
+    return "Selected round"
+  }
+
+  const relative = position - focusIndex
+
+  if (relative === 0) {
+    return "Focus round"
+  }
+
+  if (relative === -1) {
+    return "Previous round"
+  }
+
+  if (relative === 1) {
+    return "Next round"
+  }
+
+  return relative < 0 ? `${Math.abs(relative)} rounds back` : `${relative} rounds ahead`
 }
 
 function useConnectorModel(
   boardRef: RefObject<HTMLDivElement | null>,
-  currentRound: Round,
-  nextRound: Round | null
+  rounds: Round[]
 ) {
   const [paths, setPaths] = useState<ConnectorPath[]>([])
 
   useLayoutEffect(() => {
     const board = boardRef.current
-    if (!board || !nextRound) {
+    if (!board || rounds.length < 2) {
       setPaths([])
       return
     }
 
     const update = () => {
-      const leftCards = Array.from(board.querySelectorAll<HTMLElement>("[data-tree-column='left'] .matchup-card"))
-      const rightCards = Array.from(board.querySelectorAll<HTMLElement>("[data-tree-column='right'] .matchup-card"))
       const boardRect = board.getBoundingClientRect()
       const nextPaths: ConnectorPath[] = []
 
-      rightCards.forEach((nextCard, nextIndex) => {
-        const topCard = leftCards[nextIndex * 2]
-        const bottomCard = leftCards[(nextIndex * 2) + 1]
-        const topMatchup = currentRound.matchups[nextIndex * 2]
-        const bottomMatchup = currentRound.matchups[(nextIndex * 2) + 1]
-        const nextMatchup = nextRound.matchups[nextIndex]
+      rounds.slice(0, -1).forEach((currentRound, roundIndex) => {
+        const nextRound = rounds[roundIndex + 1]
+        const leftCards = Array.from(board.querySelectorAll<HTMLElement>(`[data-tree-column='${roundIndex}'] .matchup-card`))
+        const rightCards = Array.from(board.querySelectorAll<HTMLElement>(`[data-tree-column='${roundIndex + 1}'] .matchup-card`))
 
-        if (!topCard || !bottomCard || !nextMatchup) {
-          return
-        }
+        rightCards.forEach((nextCard, nextIndex) => {
+          const topCard = leftCards[nextIndex * 2]
+          const bottomCard = leftCards[(nextIndex * 2) + 1]
+          const topMatchup = currentRound.matchups[nextIndex * 2]
+          const bottomMatchup = currentRound.matchups[(nextIndex * 2) + 1]
+          const nextMatchup = nextRound.matchups[nextIndex]
 
-        const participants = new Set([
-          nextMatchup.team_a.name,
-          nextMatchup.team_b.name
-        ])
-        const topWinnerIsTeamA = advancingName(topMatchup) === topMatchup.team_a.name
-        const bottomWinnerIsTeamA = advancingName(bottomMatchup) === bottomMatchup.team_a.name
+          if (!topCard || !bottomCard || !topMatchup || !bottomMatchup || !nextMatchup) {
+            return
+          }
 
-        const topRect = topCard.getBoundingClientRect()
-        const bottomRect = bottomCard.getBoundingClientRect()
-        const nextRect = nextCard.getBoundingClientRect()
+          const participants = new Set([
+            nextMatchup.team_a.name,
+            nextMatchup.team_b.name
+          ])
 
-        const xLeftTop = topRect.right - boardRect.left
-        const xLeftBottom = bottomRect.right - boardRect.left
-        const xRight = nextRect.left - boardRect.left
-        const xMid = xLeftTop + ((xRight - xLeftTop) * 0.58)
-        const xEnded = xLeftTop + ((xRight - xLeftTop) * 0.28)
-        const topWinnerY = rowCenter(topCard, topWinnerIsTeamA ? 0 : 1) - boardRect.top
-        const topLoserY = rowCenter(topCard, topWinnerIsTeamA ? 1 : 0) - boardRect.top
-        const bottomWinnerY = rowCenter(bottomCard, bottomWinnerIsTeamA ? 0 : 1) - boardRect.top
-        const bottomLoserY = rowCenter(bottomCard, bottomWinnerIsTeamA ? 1 : 0) - boardRect.top
-        const nextTopEntry = (nextRect.top + (nextRect.height * 0.36)) - boardRect.top
-        const nextBottomEntry = (nextRect.top + (nextRect.height * 0.64)) - boardRect.top
+          const topRect = topCard.getBoundingClientRect()
+          const bottomRect = bottomCard.getBoundingClientRect()
+          const nextRect = nextCard.getBoundingClientRect()
 
-        if (participants.has(advancingName(topMatchup))) {
-          nextPaths.push({
-            d: `M ${xLeftTop} ${topWinnerY} H ${xMid} V ${nextTopEntry} H ${xRight}`,
-            tone: "continue"
-          })
-        } else {
-          nextPaths.push({
-            d: `M ${xLeftTop} ${topWinnerY} H ${xEnded}`,
-            tone: "ended"
-          })
-        }
+          const xLeftTop = topRect.right - boardRect.left
+          const xLeftBottom = bottomRect.right - boardRect.left
+          const xRight = nextRect.left - boardRect.left
+          const xMid = xLeftTop + ((xRight - xLeftTop) / 2)
+          const xEnded = xLeftTop + ((xRight - xLeftTop) * 0.34)
+          const topCenterY = cardCenter(topRect) - boardRect.top
+          const bottomCenterY = cardCenter(bottomRect) - boardRect.top
+          const nextCenterY = cardCenter(nextRect) - boardRect.top
 
-        nextPaths.push({
-          d: `M ${xLeftTop} ${topLoserY} H ${xEnded}`,
-          tone: "ended"
-        })
+          if (participants.has(advancingName(topMatchup))) {
+            nextPaths.push({
+              id: `${currentRound.slug}-${nextRound.slug}-${nextMatchup.id}-top-continue`,
+              d: `M ${xLeftTop} ${topCenterY} H ${xMid} V ${nextCenterY} H ${xRight}`,
+              tone: "continue"
+            })
+          } else {
+            nextPaths.push({
+              id: `${currentRound.slug}-${nextRound.slug}-${nextMatchup.id}-top-ended`,
+              d: `M ${xLeftTop} ${topCenterY} H ${xEnded}`,
+              tone: "ended"
+            })
+          }
 
-        if (participants.has(advancingName(bottomMatchup))) {
-          nextPaths.push({
-            d: `M ${xLeftBottom} ${bottomWinnerY} H ${xMid} V ${nextBottomEntry} H ${xRight}`,
-            tone: "continue"
-          })
-        } else {
-          nextPaths.push({
-            d: `M ${xLeftBottom} ${bottomWinnerY} H ${xEnded}`,
-            tone: "ended"
-          })
-        }
-
-        nextPaths.push({
-          d: `M ${xLeftBottom} ${bottomLoserY} H ${xEnded}`,
-          tone: "ended"
+          if (participants.has(advancingName(bottomMatchup))) {
+            nextPaths.push({
+              id: `${currentRound.slug}-${nextRound.slug}-${nextMatchup.id}-bottom-continue`,
+              d: `M ${xLeftBottom} ${bottomCenterY} H ${xMid} V ${nextCenterY} H ${xRight}`,
+              tone: "continue"
+            })
+          } else {
+            nextPaths.push({
+              id: `${currentRound.slug}-${nextRound.slug}-${nextMatchup.id}-bottom-ended`,
+              d: `M ${xLeftBottom} ${bottomCenterY} H ${xEnded}`,
+              tone: "ended"
+            })
+          }
         })
       })
 
@@ -174,121 +238,197 @@ function useConnectorModel(
       observer.disconnect()
       window.removeEventListener("resize", update)
     }
-  }, [boardRef, currentRound, nextRound])
+  }, [boardRef, rounds])
 
   return paths
 }
 
 export function FocusedRoundTree({
-  currentRound,
-  nextRound,
+  rounds,
+  focusRoundLabel,
   selectedId,
   compactCards,
   stacked,
   onSelect
 }: {
-  currentRound: Round
-  nextRound: Round | null
+  rounds: Round[]
+  focusRoundLabel?: string | null
   selectedId: string | null
   compactCards: boolean
   stacked?: boolean
   onSelect: (matchup: Matchup) => void
 }) {
   const boardRef = useRef<HTMLDivElement | null>(null)
-  const currentLayout = useMemo(
-    () => roundLayout(currentRound, stacked ? false : compactCards),
-    [compactCards, currentRound, stacked]
+  const visibleRounds = rounds
+  const focusIndex = useMemo(() => {
+    if (!focusRoundLabel) {
+      return 0
+    }
+
+    const index = visibleRounds.findIndex((round) => round.label === focusRoundLabel)
+    return index >= 0 ? index : 0
+  }, [focusRoundLabel, visibleRounds])
+  const roundLayouts = useMemo(
+    () => visibleRounds.map((round) => roundLayout(round, stacked ? false : compactCards)),
+    [compactCards, stacked, visibleRounds]
   )
-  const nextLayout = useMemo(
-    () => (nextRound ? roundLayout(nextRound, stacked ? false : compactCards) : "balanced"),
-    [compactCards, nextRound, stacked]
+  const roundHeights = useMemo(
+    () => roundLayouts.map((layout) => layoutHeight(layout)),
+    [roundLayouts]
   )
-  const currentHeight = layoutHeight(currentLayout)
-  const nextHeight = layoutHeight(nextLayout)
+  const [measuredCenters, setMeasuredCenters] = useState<number[][]>([])
+  const [measuredHeights, setMeasuredHeights] = useState<number[][]>([])
   const slotHeight = useMemo(() => {
-    const tallestCard = Math.max(currentHeight, nextHeight)
+    const tallestCard = Math.max(...roundHeights, 0)
+    const hasCompact = roundLayouts.includes("compact")
+    const hasBalanced = roundLayouts.includes("balanced")
 
-    if (currentLayout === "compact" || nextLayout === "compact") {
-      return tallestCard + 46
+    if (hasCompact) {
+      return tallestCard + 64
     }
 
-    if (currentLayout === "balanced" || nextLayout === "balanced") {
-      return tallestCard + 54
+    if (hasBalanced) {
+      return tallestCard + 76
     }
 
-    return tallestCard + 62
-  }, [currentHeight, currentLayout, nextHeight, nextLayout])
-  const paths = useConnectorModel(boardRef, currentRound, nextRound)
+    return tallestCard + 88
+  }, [roundHeights, roundLayouts])
+  const centersByRound = useMemo(
+    () => roundCenters(visibleRounds, slotHeight),
+    [slotHeight, visibleRounds]
+  )
+  const effectiveCenters = measuredCenters.length === visibleRounds.length
+    ? measuredCenters
+    : centersByRound
+  const effectiveHeights = measuredHeights.length === visibleRounds.length
+    ? measuredHeights
+    : visibleRounds.map((round, roundIndex) => round.matchups.map(() => roundHeights[roundIndex] ?? 0))
+  const paths = useConnectorModel(boardRef, visibleRounds)
+
+  useLayoutEffect(() => {
+    const board = boardRef.current
+    if (!board || stacked || visibleRounds.length === 0) {
+      setMeasuredCenters([])
+      setMeasuredHeights([])
+      return
+    }
+
+    const update = () => {
+      const boardRect = board.getBoundingClientRect()
+      const nextCenters: number[][] = []
+      const nextHeights: number[][] = []
+
+      visibleRounds.forEach((round, roundIndex) => {
+        const cards = Array.from(
+          board.querySelectorAll<HTMLElement>(`[data-tree-column='${roundIndex}'] .matchup-card`)
+        )
+        const fallbackHeight = roundHeights[roundIndex] ?? 0
+
+        nextHeights.push(round.matchups.map((_matchup, matchupIndex) => {
+          const card = cards[matchupIndex]
+          return card ? card.getBoundingClientRect().height : fallbackHeight
+        }))
+
+        if (roundIndex === 0) {
+          nextCenters.push(round.matchups.map((_matchup, matchupIndex) => {
+            const card = cards[matchupIndex]
+            return card
+              ? cardCenter(card.getBoundingClientRect()) - boardRect.top
+              : centersByRound[0]?.[matchupIndex] ?? slotCenter(slotHeight, 0, matchupIndex)
+          }))
+          return
+        }
+
+        const previousCenters: number[] = nextCenters[roundIndex - 1] ?? []
+
+        nextCenters.push(round.matchups.map((_matchup, matchupIndex) => {
+          const topCenter = previousCenters[matchupIndex * 2]
+          const bottomCenter = previousCenters[(matchupIndex * 2) + 1]
+
+          if (typeof topCenter === "number" && typeof bottomCenter === "number") {
+            return (topCenter + bottomCenter) / 2
+          }
+
+          const card = cards[matchupIndex]
+          return card
+            ? cardCenter(card.getBoundingClientRect()) - boardRect.top
+            : centersByRound[roundIndex]?.[matchupIndex] ?? slotCenter(slotHeight, roundIndex, matchupIndex)
+        }))
+      })
+
+      setMeasuredCenters((current) => centersEqual(current, nextCenters) ? current : nextCenters)
+      setMeasuredHeights((current) => heightsEqual(current, nextHeights) ? current : nextHeights)
+    }
+
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(board)
+    window.addEventListener("resize", update)
+
+    return () => {
+      observer.disconnect()
+      window.removeEventListener("resize", update)
+    }
+  }, [boardRef, centersByRound, roundHeights, slotHeight, stacked, visibleRounds])
 
   const treeHeight = useMemo(() => {
-    const currentBottom = currentRound.matchups.reduce((highest, _matchup, matchupIndex) => {
-      const center = slotCenter(slotHeight, 0, matchupIndex)
-      return Math.max(highest, center + (currentHeight / 2))
-    }, COLUMN_HEADER_HEIGHT + currentHeight)
+    const columnBottoms = visibleRounds.map((round, roundIndex) => {
+      const centers = effectiveCenters[roundIndex] ?? []
+      const heights = effectiveHeights[roundIndex] ?? []
+      const fallbackHeight = roundHeights[roundIndex] ?? 0
 
-    const nextBottom = nextRound
-      ? nextRound.matchups.reduce((highest, _matchup, matchupIndex) => {
-        const center = slotCenter(slotHeight, 1, matchupIndex)
-        return Math.max(highest, center + (nextHeight / 2))
-      }, COLUMN_HEADER_HEIGHT + nextHeight)
-      : 0
+      return round.matchups.reduce((highest, _matchup, matchupIndex) => {
+        const center = centers[matchupIndex] ?? slotCenter(slotHeight, roundIndex, matchupIndex)
+        const cardHeight = heights[matchupIndex] ?? fallbackHeight
+        return Math.max(highest, center + (cardHeight / 2))
+      }, COLUMN_HEADER_HEIGHT + fallbackHeight)
+    })
 
-    return Math.max(currentBottom, nextBottom) + 28
-  }, [currentHeight, currentRound.matchups, nextHeight, nextRound, slotHeight])
+    return Math.max(...columnBottoms, COLUMN_HEADER_HEIGHT) + 28
+  }, [effectiveCenters, effectiveHeights, roundHeights, slotHeight, visibleRounds])
+
+  if (visibleRounds.length === 0) {
+    return null
+  }
 
   if (stacked) {
     return (
       <div className="round-tree round-tree--stacked">
-        <section className="round-tree__stack">
-          <div className="round-tree__stack-header">
-            <Text className="round-tree__column-kicker">Active round</Text>
-            <Text className="round-tree__column-title">{currentRound.label}</Text>
-            <Text className="round-tree__column-copy">
-              {currentRound.matchups.length} {currentRound.matchups.length === 1 ? "game" : "games"}
-            </Text>
-          </div>
-          <div className="round-tree__stack-list">
-            {currentRound.matchups.map((matchup) => (
-              <MatchupCard
-                key={matchup.id}
-                matchup={matchup}
-                selected={selectedId === matchup.id}
-                onSelect={onSelect}
-                compact={false}
-                layout={currentLayout}
-              />
-            ))}
-          </div>
-        </section>
-
-        {nextRound && (
-          <section className="round-tree__stack round-tree__stack--next">
-            <div className="round-tree__stack-bridge">
-              <span className="round-tree__stack-bridge-line" aria-hidden="true" />
-              <Text className="round-tree__stack-bridge-copy">Advances into next round</Text>
-              <span className="round-tree__stack-bridge-line" aria-hidden="true" />
-            </div>
+        {visibleRounds.map((round, roundIndex) => (
+          <section
+            key={round.slug}
+            className={`round-tree__stack${roundIndex > 0 ? " round-tree__stack--next" : ""}`}
+          >
+            {roundIndex > 0 && (
+              <div className="round-tree__stack-bridge">
+                <span className="round-tree__stack-bridge-line" aria-hidden="true" />
+                <Text className="round-tree__stack-bridge-copy">Advances into next round</Text>
+                <span className="round-tree__stack-bridge-line" aria-hidden="true" />
+              </div>
+            )}
             <div className="round-tree__stack-header">
-              <Text className="round-tree__column-kicker">Next round</Text>
-              <Text className="round-tree__column-title">{nextRound.label}</Text>
+              <Text className="round-tree__column-kicker">
+                {columnKicker(roundIndex, focusIndex, visibleRounds.length)}
+              </Text>
+              <Text className="round-tree__column-title">{round.label}</Text>
               <Text className="round-tree__column-copy">
-                Full-width cards keep padding clean when the screen gets tight.
+                {round.matchups.length} {round.matchups.length === 1 ? "game" : "games"}
               </Text>
             </div>
             <div className="round-tree__stack-list">
-              {nextRound.matchups.map((matchup) => (
+              {round.matchups.map((matchup) => (
                 <MatchupCard
                   key={matchup.id}
                   matchup={matchup}
                   selected={selectedId === matchup.id}
                   onSelect={onSelect}
                   compact={false}
-                  layout={nextLayout}
+                  layout={roundLayouts[roundIndex] ?? "balanced"}
                 />
               ))}
             </div>
           </section>
-        )}
+        ))}
       </div>
     )
   }
@@ -296,14 +436,17 @@ export function FocusedRoundTree({
   return (
     <div
       ref={boardRef}
-      className={`round-tree${nextRound ? "" : " round-tree--single"}`}
-      style={{ ["--tree-height" as string]: `${treeHeight}px` } as CSSProperties}
+      className={`round-tree${visibleRounds.length === 1 ? " round-tree--single" : ""}`}
+      style={{
+        ["--tree-height" as string]: `${treeHeight}px`,
+        gridTemplateColumns: `repeat(${visibleRounds.length}, minmax(0, 1fr))`
+      } as CSSProperties}
     >
-      {nextRound && (
+      {visibleRounds.length > 1 && (
         <svg className="round-tree__connectors" aria-hidden="true">
-          {paths.map((path, index) => (
+          {paths.map((path) => (
             <path
-              key={`${currentRound.slug}-${nextRound.slug}-connector-${index}`}
+              key={path.id}
               d={path.d}
               className={`round-tree__connector round-tree__connector--${path.tone}`}
             />
@@ -311,69 +454,52 @@ export function FocusedRoundTree({
         </svg>
       )}
 
-      <div className="round-tree__column" data-tree-column="left">
-        <div className="round-tree__column-header">
-          <Text className="round-tree__column-kicker">Active round</Text>
-          <Text className="round-tree__column-title">{currentRound.label}</Text>
-          <Text className="round-tree__column-copy">
-            {currentRound.matchups.length} {currentRound.matchups.length === 1 ? "game" : "games"}
-          </Text>
-        </div>
+      {visibleRounds.map((round, roundIndex) => {
+        const roundHeight = roundHeights[roundIndex] ?? 0
+        const roundLayoutName = roundLayouts[roundIndex] ?? "balanced"
+        const heights = effectiveHeights[roundIndex] ?? []
 
-        {currentRound.matchups.map((matchup, matchupIndex) => {
-          const center = slotCenter(slotHeight, 0, matchupIndex)
-          const top = center - (currentHeight / 2)
-
-          return (
-            <div
-              key={matchup.id}
-              className="round-tree__slot"
-              style={{ top, minHeight: currentHeight } as CSSProperties}
-            >
-              <MatchupCard
-                matchup={matchup}
-                selected={selectedId === matchup.id}
-                onSelect={onSelect}
-                compact={compactCards}
-                layout={currentLayout}
-              />
-            </div>
-          )
-        })}
-      </div>
-
-      {nextRound && (
-        <div className="round-tree__column round-tree__column--next" data-tree-column="right">
+        return (
+          <div
+            key={round.slug}
+            className="round-tree__column"
+            data-tree-column={roundIndex}
+          >
           <div className="round-tree__column-header">
-            <Text className="round-tree__column-kicker">Next round</Text>
-            <Text className="round-tree__column-title">{nextRound.label}</Text>
+            <Text className="round-tree__column-kicker">
+              {columnKicker(roundIndex, focusIndex, visibleRounds.length)}
+            </Text>
+            <Text className="round-tree__column-title">{round.label}</Text>
             <Text className="round-tree__column-copy">
-              Solid branches advance. Dashed branches end here.
+              {round.matchups.length} {round.matchups.length === 1 ? "game" : "games"}
             </Text>
           </div>
 
-          {nextRound.matchups.map((matchup, matchupIndex) => {
-            const center = slotCenter(slotHeight, 1, matchupIndex)
-            const top = center - (nextHeight / 2)
+            {round.matchups.map((matchup, matchupIndex) => {
+              const center = effectiveCenters[roundIndex]?.[matchupIndex]
+                ?? slotCenter(slotHeight, roundIndex, matchupIndex)
+              const cardHeight = heights[matchupIndex] ?? roundHeight
+              const top = center - (cardHeight / 2)
 
-            return (
-              <div
-                key={matchup.id}
-                className="round-tree__slot"
-                style={{ top, minHeight: nextHeight } as CSSProperties}
-              >
-                <MatchupCard
-                  matchup={matchup}
-                  selected={selectedId === matchup.id}
-                  onSelect={onSelect}
-                  compact={compactCards}
-                  layout={nextLayout}
-                />
-              </div>
-            )
-          })}
-        </div>
-      )}
+              return (
+                <div
+                  key={matchup.id}
+                  className="round-tree__slot"
+                  style={{ top, minHeight: roundHeight } as CSSProperties}
+                >
+                  <MatchupCard
+                    matchup={matchup}
+                    selected={selectedId === matchup.id}
+                    onSelect={onSelect}
+                    compact={compactCards}
+                    layout={roundLayoutName}
+                  />
+                </div>
+              )
+            })}
+          </div>
+        )
+      })}
     </div>
   )
 }

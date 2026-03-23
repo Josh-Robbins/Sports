@@ -640,12 +640,31 @@ function DashboardPage() {
   const focusLabel = activeRegion === "Finals" ? "Final Four focus" : `${activeRegion || "Region"} board`
   const activeRoundIndex = activeRounds.findIndex((round) => round.label === activeRound)
   const activeRoundSummary = activeRoundIndex >= 0 ? activeRounds[activeRoundIndex] : activeRounds[0] ?? null
-  const nextRoundSummary = activeRoundIndex >= 0 ? activeRounds[activeRoundIndex + 1] ?? null : null
   const activeRoundMatchups = activeRoundSummary?.matchups ?? []
   const activeRoundCount = activeRoundMatchups.length
+  const visibleRounds = useMemo(() => {
+    if (!activeRoundSummary) {
+      return []
+    }
+
+    if (isPhone) {
+      return [activeRoundSummary]
+    }
+
+    if (activeRounds.length <= 3) {
+      return activeRounds
+    }
+
+    const start = Math.max(0, Math.min(activeRoundIndex - 1, activeRounds.length - 3))
+    return activeRounds.slice(start, start + 3)
+  }, [activeRoundIndex, activeRoundSummary, activeRounds, isPhone])
+  const visibleMatchupCount = visibleRounds.reduce((total, round) => total + round.matchups.length, 0)
+  const visibleRoundLabel = visibleRounds.map((round) => round.label).join(" -> ")
   const boardSummaryCopy = activeRegion === "Finals"
     ? "Keep the last three games isolated so the closing path stays readable."
-    : "Stay on one bracket path at a time."
+    : isPhone
+      ? "Tap a round and stay locked on that slice of the bracket."
+      : "Keep the selected round centered with the previous and next rounds in view."
   const regionMenuSummary = activeRegion
     ? `${regionGameCount(bracket, activeRegion)} games in view`
     : "Choose a region"
@@ -653,17 +672,14 @@ function DashboardPage() {
     ? `${evaluationQuery.data.correct_picks}/${evaluationQuery.data.evaluated_games}`
     : "--"
   const selectedVerdict = selected ? getModelVerdict(selected) : null
-  const dataTransferActive = predictionSyncing || refreshMutation.isPending
-  const loaderTitle = refreshMutation.isPending
-    ? "Moving official data into the board"
-    : predictionSyncing
-      ? "Publishing fresh predictions"
-      : "Board data is settled"
-  const loaderCopy = refreshMutation.isPending
-    ? "Official source refresh is running before the updated board lands."
-    : predictionSyncing
-      ? `${predictionQueue.length || 1} prediction ${predictionQueue.length === 1 ? "job" : "jobs"} moving through the frontend now.`
-      : `Latest board sync ${formatRelativeTime(latestPulseAt)}.`
+  const hasPredictionQueue = predictionQueue.length > 0
+  const dataTransferActive = hasPredictionQueue && predictionSyncing
+  const loaderTitle = predictionSyncing
+    ? "Publishing fresh predictions"
+    : "Prediction publish complete"
+  const loaderCopy = predictionSyncing
+    ? `${predictionQueue.length || 1} prediction ${predictionQueue.length === 1 ? "job" : "jobs"} moving through the frontend now.`
+    : `Latest prediction sync ${formatRelativeTime(latestPulseAt)}.`
   const effectiveSimulationCount = useOptimalSimulations
     ? simulationSettings?.optimal_simulations ?? simulations
     : simulations
@@ -691,9 +707,11 @@ function DashboardPage() {
     [bracket, detailMatchup]
   )
   const boardStageHint = activeRoundSummary
-    ? nextRoundSummary
-      ? `${activeRoundSummary.label} on the left, ${nextRoundSummary.label} on the right. Solid lines continue; dashed lines end.`
-      : `${activeRoundSummary.label} is the end of the visible path.`
+    ? isPhone
+      ? `${activeRoundSummary.label} is in view. Pick another round to switch the mobile board.`
+      : visibleRounds.length > 1
+        ? `${visibleRoundLabel} are in view. Solid lines continue; dashed lines end.`
+        : `${activeRoundSummary.label} is the end of the visible path.`
     : "Choose a round to load the focused game slate and detail sheet."
 
   function queuePredictionRun(label: string, detail: string) {
@@ -927,10 +945,6 @@ function DashboardPage() {
   }
 
   function handleOfficialRefresh() {
-    queuePredictionRun(
-      "Official data refresh queued",
-      "Refreshing official inputs before the next prediction publish."
-    )
     refreshMutation.mutate()
   }
 
@@ -1300,7 +1314,7 @@ function DashboardPage() {
                   </Alert>
                 )}
 
-                {(dataTransferActive || predictionQueue.length > 0) && (
+                {hasPredictionQueue && (
                   <Paper className={`prediction-loader${dataTransferActive ? " is-active" : ""}`} p="md">
                     <div className="prediction-loader__main">
                       <div>
@@ -1347,14 +1361,12 @@ function DashboardPage() {
                       <Stack gap={6} className="board-meta__aside board-stage__meta">
                         <Badge variant="light" radius="xl" className="board-pill">
                           {activeRoundSummary
-                            ? nextRoundSummary
-                              ? `${activeRoundSummary.label} -> ${nextRoundSummary.label}`
-                              : `${activeRoundSummary.label}: end of visible path`
+                            ? visibleRoundLabel || activeRoundSummary.label
                             : "Awaiting official bracket rounds"}
                         </Badge>
                         <Badge variant="light" radius="xl" className="board-pill">
-                          {activeRoundCount > 0
-                            ? `${activeRoundCount} ${activeRoundCount === 1 ? "game" : "games"} shown`
+                          {visibleMatchupCount > 0
+                            ? `${visibleMatchupCount} ${visibleMatchupCount === 1 ? "game" : "games"} shown`
                             : "Click a matchup for full detail"}
                         </Badge>
                       </Stack>
@@ -1390,8 +1402,8 @@ function DashboardPage() {
                           </Text>
                         </div>
                         <FocusedRoundTree
-                          currentRound={activeRoundSummary}
-                          nextRound={nextRoundSummary}
+                          rounds={visibleRounds}
+                          focusRoundLabel={activeRoundSummary.label}
                           selectedId={selectedId}
                           onSelect={handleMatchupInspect}
                           compactCards={isPhone}
