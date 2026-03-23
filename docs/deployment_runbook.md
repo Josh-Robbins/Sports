@@ -111,6 +111,39 @@ That script:
 - verifies `/healthz`, `/`, `/stream-health`, and `/client-state`
 - optionally seeds watches, syncs the target tournament season, and runs due watches once
 
+## Docker Host Backup And Restore
+
+For the whole VPS Docker footprint, use the server scripts:
+
+- [docker-host-backup.sh](C:\Users\joshr\Documents\dev\Sports\scripts\docker-host-backup.sh)
+- [docker-host-restore.sh](C:\Users\joshr\Documents\dev\Sports\scripts\docker-host-restore.sh)
+
+The backup script captures:
+
+- `/opt/traefik`
+- `/opt/sites`
+- `/home/dev/apps`
+- every named Docker volume on the host
+- Docker metadata for containers, volumes, and networks
+
+Suggested install location on the VPS:
+
+```powershell
+/home/dev/server-admin/docker-host-backup.sh
+/home/dev/server-admin/docker-host-restore.sh
+```
+
+Suggested backup root:
+
+```powershell
+/home/dev/backups/docker-host
+```
+
+The backup output includes bind-archive tarballs, volume tarballs, container
+and volume metadata, plus a `SHA256SUMS` file. The restore script requires
+`--force`, stops the existing stacks, restores bind paths and volumes, and then
+starts Traefik, the static site, and the NCAA stack in order.
+
 ## First Deployment Checklist
 
 1. Confirm DNS for `ncaa.covalentdesigns.com` points at the VPS edge.

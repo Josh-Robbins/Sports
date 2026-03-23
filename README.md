@@ -112,6 +112,16 @@ repairs the named volume permissions for the non-root container user, rebuilds
 the production stack, and warms the live app by default. Use `-SkipWarmup` if
 you only want the deploy and verification steps.
 
+For host-level Docker backups on the VPS, the repo also includes:
+
+- [docker-host-backup.sh](C:\Users\joshr\Documents\dev\Sports\scripts\docker-host-backup.sh)
+- [docker-host-restore.sh](C:\Users\joshr\Documents\dev\Sports\scripts\docker-host-restore.sh)
+
+These back up the Docker host bind-mounted configuration paths plus named
+volumes, including Traefik config/certs, site config, app deploy directories,
+and persistent Docker volume data. The restore script is intentionally guarded
+behind `--force` because it stops stacks and overwrites live host state.
+
 ## Quick Start
 
 Initialize the database and seed the shared sources:

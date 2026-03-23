@@ -44,9 +44,11 @@ services:
       - traefik.docker.network=edge-covalentdesigns
       - traefik.http.routers.official-cbb-web.rule=Host(`ncaa.covalentdesigns.com`)
       - traefik.http.routers.official-cbb-web.entrypoints=web
+      - traefik.http.routers.official-cbb-web.middlewares=redirect-to-https@file
       - traefik.http.routers.official-cbb-web.service=official-cbb
       - traefik.http.routers.official-cbb-websecure.rule=Host(`ncaa.covalentdesigns.com`)
       - traefik.http.routers.official-cbb-websecure.entrypoints=websecure
+      - traefik.http.routers.official-cbb-websecure.middlewares=secure-headers@file
       - traefik.http.routers.official-cbb-websecure.tls=true
       - traefik.http.routers.official-cbb-websecure.tls.options=cloudflare-aop@file
       - traefik.http.routers.official-cbb-websecure.service=official-cbb
