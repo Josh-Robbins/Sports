@@ -11,7 +11,7 @@ from typing import Annotated
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from .api_models import (
@@ -298,8 +298,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
             headers={"X-Request-ID": request_id} if request_id else None,
         )
 
-    @app.get("/", response_model=HealthResponse, tags=["system"])
-    def root(store: StoreDep) -> HealthResponse:
+    def system_health(store: StoreDep) -> HealthResponse:
         return HealthResponse(
             status="ok",
             app_env=resolved_settings.app_env,
@@ -312,9 +311,13 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
             watch_count=store.count_source_watches(),
         )
 
+    @app.api_route("/", methods=["GET", "HEAD"], include_in_schema=False)
+    def root() -> RedirectResponse:
+        return RedirectResponse(url="/dashboard", status_code=307)
+
     @app.get("/healthz", response_model=HealthResponse, tags=["system"])
     def healthz(store: StoreDep) -> HealthResponse:
-        return root(store)
+        return system_health(store)
 
     @app.get("/client-state", response_model=ClientStateResponse, tags=["system"])
     def client_state(

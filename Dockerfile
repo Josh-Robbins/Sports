@@ -15,6 +15,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     OFFICIAL_CBB_APP_ENV=production
 
+RUN groupadd --gid 10001 app \
+    && useradd --uid 10001 --gid 10001 --create-home --home-dir /home/app app
+
 WORKDIR /app
 
 COPY README.md pyproject.toml ./
@@ -22,11 +25,13 @@ COPY src ./src
 COPY --from=frontend-build /app/frontend/dist/client ./src/official_cbb/static/dashboard-app
 
 RUN python -m pip install --upgrade pip \
-    && python -m pip install --no-cache-dir .
-
-RUN mkdir -p /app/data/snapshots
+    && python -m pip install --no-cache-dir . \
+    && mkdir -p /app/data/snapshots /tmp/official-cbb \
+    && chown -R app:app /app /tmp/official-cbb
 
 EXPOSE 8000
 VOLUME ["/app/data"]
+
+USER 10001:10001
 
 CMD ["uvicorn", "official_cbb.app:app", "--host", "0.0.0.0", "--port", "8000"]

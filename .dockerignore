@@ -3,8 +3,12 @@
 .ruff_cache/
 __pycache__/
 *.pyc
+.git/
 data/
 tmp-*
+tests/
 frontend/node_modules/
 frontend/dist/
+frontend/.tanstack/
+frontend/vite.log
 docs/

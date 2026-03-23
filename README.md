@@ -78,6 +78,40 @@ Persistent data lives in the named volume mounted at `/app/data`. The production
 For a single-container deployment, you can run only the API image and leave
 `OFFICIAL_CBB_WATCH_SCHEDULER_ENABLED=true`. For multi-instance web deployments, keep the scheduler disabled on web containers and run one dedicated poller process.
 
+For the VPS behind Traefik, use the production compose file instead:
+
+```powershell
+docker compose -f compose.prod.yaml up --build -d
+```
+
+That production stack:
+
+- keeps the API container internal to Docker instead of publishing host port `8000`
+- joins the existing `edge-covalentdesigns` network for Traefik
+- routes `ncaa.covalentdesigns.com` to the API service on internal port `8000`
+- leaves the dedicated poller off the Traefik network because it does not need to be internet-facing
+
+The app root now redirects to `/dashboard`, so opening `https://ncaa.covalentdesigns.com` lands on the UI while health checks stay available at `/healthz`.
+
+Production hardening in this stack includes:
+
+- unprivileged runtime user inside the image
+- `read_only: true` with `tmpfs` mounted at `/tmp`
+- `no-new-privileges:true`
+- all Linux capabilities dropped at runtime
+- bounded JSON-file container logs for safer disk usage
+
+For repeat deployments from this Windows workstation, use:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\deploy-vps.ps1
+```
+
+That script packages only the build-relevant files, uploads them to the VPS,
+repairs the named volume permissions for the non-root container user, rebuilds
+the production stack, and warms the live app by default. Use `-SkipWarmup` if
+you only want the deploy and verification steps.
+
 ## Quick Start
 
 Initialize the database and seed the shared sources:

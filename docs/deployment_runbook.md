@@ -9,7 +9,8 @@ Run the application as a two-service Docker stack:
 - `official-cbb-api`: FastAPI plus the baked frontend bundle
 - `official-cbb-watch-poller`: one scheduler/poller process
 
-The compose topology already exists in `compose.yaml`.
+The compose topology already exists in `compose.yaml` for local use and in
+`compose.prod.yaml` for the Traefik-backed VPS deployment.
 
 ## Current Readiness Status
 
@@ -27,6 +28,7 @@ Still required before calling deployment production-ready:
 - verify the frontend bundle is served correctly from the runtime container
 - verify container health and shared-volume behavior on the target host
 - verify reverse proxy and TLS setup if this will be internet-facing
+- verify `ncaa.covalentdesigns.com` DNS resolves to the VPS edge before cutover
 
 ## Core Production Rules
 
@@ -73,45 +75,98 @@ Important env:
 - `OFFICIAL_CBB_SNAPSHOTS_DIR=/app/data/snapshots`
 - `OFFICIAL_CBB_WATCH_SCHEDULER_ENABLED=true`
 
+## Traefik Production Routing
+
+The production compose file assumes the VPS already has the external Docker
+network `edge-covalentdesigns` available for Traefik-attached services.
+
+The `official-cbb-api` service in `compose.prod.yaml`:
+
+- joins `edge-covalentdesigns`
+- advertises itself to Traefik on internal port `8000`
+- routes `ncaa.covalentdesigns.com` on both `web` and `websecure`
+- applies the existing `cloudflare-aop@file` TLS options on the secure router
+- runs with a read-only root filesystem, `tmpfs` at `/tmp`, dropped Linux capabilities, and `no-new-privileges:true`
+
+The app root redirects to `/dashboard`, so the host opens the user-facing board
+instead of the JSON health payload.
+
+The Docker image itself now runs as an unprivileged user (`uid/gid 10001`),
+which aligns with OWASP Docker guidance for least-privilege containers.
+
+## Preferred Deployment Path
+
+From this Windows workstation, prefer the repo script:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\deploy-vps.ps1
+```
+
+That script:
+
+- creates a minimal archive with only the files needed to build the image
+- uploads and extracts it on the VPS under `/home/dev/apps/official-cbb`
+- repairs the named volume ownership for the non-root runtime user
+- rebuilds and restarts the production stack
+- verifies `/healthz`, `/`, `/stream-health`, and `/client-state`
+- optionally seeds watches, syncs the target tournament season, and runs due watches once
+
 ## First Deployment Checklist
 
-1. Build and start the stack.
+1. Confirm DNS for `ncaa.covalentdesigns.com` points at the VPS edge.
+
+2. Build and start the Traefik-backed stack on the host.
 
 ```powershell
-docker compose up --build -d
+docker compose -f compose.prod.yaml up --build -d
 ```
 
-2. Confirm both services are healthy or running.
+Before the first hardened deploy on an existing volume, ensure the named volume
+is writable by the non-root app user:
 
 ```powershell
-docker compose ps
-docker compose logs --tail=200 official-cbb-api
-docker compose logs --tail=200 official-cbb-watch-poller
+docker volume create official-cbb_official-cbb-data
+docker run --rm -v official-cbb_official-cbb-data:/data alpine:3.22 sh -c "chown -R 10001:10001 /data"
 ```
 
-3. Check the API health endpoint.
+3. Confirm both services are healthy or running.
+
+```powershell
+docker compose -f compose.prod.yaml ps
+docker compose -f compose.prod.yaml logs --tail=200 official-cbb-api
+docker compose -f compose.prod.yaml logs --tail=200 official-cbb-watch-poller
+```
+
+4. Check the API health endpoint from inside the VPS or through the routed host.
 
 ```powershell
 curl http://127.0.0.1:8000/healthz
+curl https://ncaa.covalentdesigns.com/healthz
 ```
 
-4. Check stream/watch health.
+5. Check that the host root lands on the dashboard.
 
 ```powershell
-curl http://127.0.0.1:8000/stream-health
+curl -I https://ncaa.covalentdesigns.com/
 ```
 
-5. Check readiness for a real tournament season.
+6. Check stream/watch health.
 
 ```powershell
-curl "http://127.0.0.1:8000/source-coverage/readiness?season=2026"
+curl https://ncaa.covalentdesigns.com/stream-health
 ```
 
-6. Check the bracket API and dashboard route.
+7. Check readiness for a real tournament season.
 
 ```powershell
-curl "http://127.0.0.1:8000/bracket"
-curl http://127.0.0.1:8000/dashboard
+curl "https://ncaa.covalentdesigns.com/source-coverage/readiness?season=2026"
+```
+
+8. Check the bracket API and dashboard route.
+
+```powershell
+curl "https://ncaa.covalentdesigns.com/bracket"
+curl https://ncaa.covalentdesigns.com/dashboard
 ```
 
 ## Release Validation Checklist
@@ -120,12 +175,15 @@ curl http://127.0.0.1:8000/dashboard
 - `uv run ruff check .`
 - `cmd /c npm run typecheck`
 - `cmd /c npm run build`
-- `docker compose up --build -d`
+- `docker compose -f compose.prod.yaml up --build -d`
 - `/healthz` returns success
+- `/` redirects to `/dashboard`
 - `/dashboard` renders from the containerized app
 - `/bracket` returns data in the expected frontend shape
 - `/source-coverage/readiness` matches expected season state
 - poller logs show normal due-watch execution without duplicate scheduler behavior
+- API and poller containers run without root privileges
+- API and poller containers start with read-only root filesystems
 
 ## Production Risks To Watch
 
@@ -155,7 +213,7 @@ The production promise is:
 ## Recommended Next Infrastructure Tasks
 
 1. Add reverse proxy docs for the chosen production host.
-2. Add TLS and domain routing steps.
+2. Add DNS verification and TLS/domain cutover steps.
 3. Add persistent volume backup and restore steps.
 4. Add log collection and crash-restart monitoring.
 5. Add a post-deploy smoke script that checks the key endpoints automatically.

@@ -398,6 +398,14 @@ class FastAPITests(unittest.TestCase):
                 self.assertEqual(health.headers["x-frame-options"], "DENY")
                 self.assertTrue(health.headers["x-request-id"])
 
+                root = client.get("/", follow_redirects=False)
+                self.assertEqual(root.status_code, 307)
+                self.assertEqual(root.headers["location"], "/dashboard")
+
+                root_head = client.head("/", follow_redirects=False)
+                self.assertEqual(root_head.status_code, 307)
+                self.assertEqual(root_head.headers["location"], "/dashboard")
+
                 sources = client.get("/sources")
                 self.assertEqual(sources.status_code, 200)
                 self.assertEqual(
