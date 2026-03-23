@@ -25,9 +25,11 @@ def main() -> None:
         if not refresh_lock.acquire(blocking=False):
             return
         try:
-            SourceWatchService(store, http_client).run_due_watches(
+            watch_service = SourceWatchService(store, http_client)
+            results = watch_service.run_due_watches(
                 limit=settings.watch_scheduler_batch_size
             )
+            watch_service.sync_tournaments_for_results(results)
         finally:
             refresh_lock.release()
 

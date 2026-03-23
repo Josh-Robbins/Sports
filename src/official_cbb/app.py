@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import threading
@@ -11,7 +12,13 @@ from typing import Annotated
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 
 from .api_models import (
@@ -24,7 +31,11 @@ from .api_models import (
     FetchSnapshotRequest,
     FetchSnapshotResponse,
     HealthResponse,
+    ModelActivityMonitorResponse,
+    ModelActivityResponse,
+    ModelActivityRunResponse,
     ParsedSummaryResponse,
+    SimulationSettingsResponse,
     SnapshotResponse,
     SourceCoverageReadinessResponse,
     SourceCoverageTeamReadinessResponse,
@@ -124,6 +135,38 @@ def _frontend_revision(static_dir: Path) -> str | None:
     return _revision_from_files(files)
 
 
+def _live_update_state(
+    store: OfficialCBBStore,
+    watch_service: SourceWatchService,
+    season: int | None,
+) -> dict[str, str | int | None]:
+    board_state = store.get_board_state_snapshot(season)
+    stream_summary = watch_service.get_stream_health()
+    latest_watch_run = store.list_source_watch_runs(limit=1)
+    latest_checkpoint = store.list_data_checkpoints(limit=1)
+    payload: dict[str, str | int | None] = {
+        "season": board_state["season"] if board_state is not None else season,
+        "board_revision": (
+            str(board_state["board_revision"])
+            if board_state is not None and board_state.get("board_revision") is not None
+            else None
+        ),
+        "stream_status": stream_summary.status,
+        "healthy_watch_count": stream_summary.healthy_watch_count,
+        "overdue_watch_count": stream_summary.overdue_watch_count,
+        "error_watch_count": stream_summary.error_watch_count,
+        "latest_watch_run_id": (
+            int(latest_watch_run[0]["id"]) if latest_watch_run else None
+        ),
+        "latest_checkpoint_id": (
+            int(latest_checkpoint[0]["id"]) if latest_checkpoint else None
+        ),
+    }
+    payload_json = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    payload["revision"] = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()[:16]
+    return payload
+
+
 def _backfill_team_context_for_existing_data(store: OfficialCBBStore) -> None:
     team_context_service = TeamContextService(store)
     for tournament in store.list_tournaments():
@@ -177,9 +220,11 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
             if not refresh_lock.acquire(blocking=False):
                 return
             try:
-                SourceWatchService(store, http_client).run_due_watches(
+                watch_service = SourceWatchService(store, http_client)
+                results = watch_service.run_due_watches(
                     limit=resolved_settings.watch_scheduler_batch_size
                 )
+                watch_service.sync_tournaments_for_results(results)
             finally:
                 refresh_lock.release()
 
@@ -362,6 +407,47 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
                 )
                 for issue in summary.problem_watches
             ],
+        )
+
+    @app.get("/live-updates", include_in_schema=False)
+    async def live_updates(
+        request: Request,
+        store: StoreDep,
+        watch_service: WatchServiceDep,
+        season: int | None = Query(default=None, ge=2000, le=2100),
+    ) -> StreamingResponse:
+        async def event_stream():
+            last_revision: str | None = None
+            idle_ticks = 0
+            while True:
+                if await request.is_disconnected():
+                    break
+
+                snapshot = _live_update_state(store, watch_service, season)
+                revision = str(snapshot["revision"])
+                if revision != last_revision:
+                    last_revision = revision
+                    idle_ticks = 0
+                    yield (
+                        "event: live-update\n"
+                        f"data: {json.dumps(snapshot, separators=(',', ':'))}\n\n"
+                    )
+                else:
+                    idle_ticks += 1
+                    if idle_ticks >= 15:
+                        idle_ticks = 0
+                        yield ": keep-alive\n\n"
+
+                await asyncio.sleep(1)
+
+        return StreamingResponse(
+            event_stream(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
         )
 
     @app.post(
@@ -710,7 +796,20 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
             simulations=simulations,
             store=store,
             season=season,
-        ).build_bracket()
+        ).build_bracket(persist_predictions=False)
+        return TournamentBracketResponse(**tournament)
+
+    @app.post("/bracket/run", response_model=TournamentBracketResponse, tags=["bracket"])
+    def run_bracket(
+        store: StoreDep,
+        simulations: int | None = Query(default=None, ge=100, le=50000),
+        season: int | None = Query(default=None, ge=2000, le=2100),
+    ) -> TournamentBracketResponse:
+        tournament = TournamentService(
+            simulations=simulations,
+            store=store,
+            season=season,
+        ).build_bracket(persist_predictions=True)
         return TournamentBracketResponse(**tournament)
 
     @app.get("/bracket/evaluation", response_model=BracketEvaluationResponse, tags=["bracket"])
@@ -730,6 +829,91 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
                 detail="No tournament data found to evaluate bracket accuracy.",
             )
         return BracketEvaluationResponse(**evaluation)
+
+    @app.get("/model-activity", response_model=ModelActivityResponse, tags=["bracket"])
+    def get_model_activity(
+        store: StoreDep,
+        season: int | None = Query(default=None, ge=2000, le=2100),
+        limit: int = Query(default=6, ge=1, le=20),
+    ) -> ModelActivityResponse:
+        resolved_season = season
+        if resolved_season is None:
+            tournaments = store.list_tournaments()
+            if not tournaments:
+                raise HTTPException(
+                    status_code=404,
+                    detail="No tournament data found to inspect model activity.",
+                )
+            resolved_season = int(tournaments[0]["season"])
+
+        activity_row = store.summarize_bracket_prediction_activity(resolved_season)
+        recent_runs = [
+            ModelActivityRunResponse(**dict(row))
+            for row in store.list_bracket_prediction_runs(resolved_season, limit=limit)
+        ]
+        current_prediction_count = len(store.list_latest_pregame_predictions(resolved_season))
+        latest_monitor_row = next(
+            iter(
+                store.list_latest_derived_feature_snapshots(
+                    resolved_season,
+                    "tournament_model_monitor",
+                    entity_type="game",
+                )
+            ),
+            None,
+        )
+
+        latest_monitor = None
+        if latest_monitor_row is not None:
+            values = json.loads(str(latest_monitor_row["values_json"]))
+            simulation_settings = values.get("simulation_settings")
+            latest_monitor = ModelActivityMonitorResponse(
+                captured_at=str(latest_monitor_row["as_of_date"]),
+                model_version=(
+                    str(values["model_version"])
+                    if values.get("model_version") is not None
+                    else None
+                ),
+                evaluated_games=int(values.get("evaluated_games", 0)),
+                correct_picks=int(values.get("correct_picks", 0)),
+                pick_accuracy=float(values.get("pick_accuracy", 0.0)),
+                average_brier=float(values.get("average_brier", 0.0)),
+                average_log_loss=float(values.get("average_log_loss", 0.0)),
+                meets_target=bool(values.get("meets_target", False)),
+                calibration_ready=bool(values.get("calibration_ready", False)),
+                tuning_sample_size=int(values.get("tuning_sample_size", 0)),
+                lineup_feature_coverage_pct=float(
+                    values.get("lineup_feature_coverage_pct", 0.0)
+                ),
+                simulation_settings=(
+                    SimulationSettingsResponse(**simulation_settings)
+                    if isinstance(simulation_settings, dict)
+                    else None
+                ),
+            )
+
+        return ModelActivityResponse(
+            season=resolved_season,
+            run_count=int(activity_row["run_count"]) if activity_row is not None else 0,
+            stored_matchup_count=(
+                int(activity_row["stored_matchup_count"])
+                if activity_row is not None
+                else 0
+            ),
+            current_prediction_count=current_prediction_count,
+            evaluated_prediction_count=(
+                int(activity_row["evaluated_prediction_count"])
+                if activity_row is not None
+                else 0
+            ),
+            latest_run_at=(
+                str(activity_row["latest_run_at"])
+                if activity_row is not None and activity_row["latest_run_at"] is not None
+                else None
+            ),
+            recent_runs=recent_runs,
+            latest_monitor=latest_monitor,
+        )
 
     @app.get(
         "/source-coverage/readiness",

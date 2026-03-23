@@ -1178,6 +1178,17 @@ a {
   text-transform: uppercase;
 }
 
+.hero-command__detail,
+.hero-monitor__meta {
+  color: var(--copy-soft);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+
+.hero-command__detail {
+  margin-top: 0.45rem;
+}
+
 .hero-monitor__grid {
   display: grid;
   gap: 12px;
@@ -1209,6 +1220,10 @@ a {
   letter-spacing: -0.02em;
 }
 
+.hero-monitor__meta {
+  margin-top: 0.15rem;
+}
+
 .hero-live-strip {
   display: grid;
   gap: 10px;
@@ -1224,12 +1239,29 @@ a {
   gap: 10px;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
+  width: 100%;
   padding: 12px 13px;
   border: 1px solid rgba(234, 165, 59, 0.12);
   border-radius: 14px;
   background:
     linear-gradient(180deg, rgba(255, 201, 71, 0.08), rgba(255, 255, 255, 0)),
     rgba(255, 255, 255, 0.03);
+  text-align: left;
+  transition: transform 160ms ease, border-color 160ms ease, background 160ms ease;
+}
+
+.hero-live-strip__item:hover,
+.hero-live-strip__item:focus-visible {
+  transform: translateY(-1px);
+  border-color: rgba(255, 201, 71, 0.34);
+  background:
+    linear-gradient(180deg, rgba(255, 201, 71, 0.12), rgba(255, 255, 255, 0)),
+    rgba(255, 255, 255, 0.045);
+}
+
+.hero-live-strip__item:focus-visible {
+  outline: 2px solid rgba(255, 201, 71, 0.42);
+  outline-offset: 2px;
 }
 
 .hero-live-strip__body {

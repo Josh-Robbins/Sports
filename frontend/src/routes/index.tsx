@@ -23,12 +23,19 @@ import { type CSSProperties, type ChangeEvent, useEffect, useMemo, useRef, useSt
 
 import { DetailPanel } from "../components/detail-panel"
 import { FocusedRoundTree } from "../components/focused-round-tree"
-import { getBracket, getBracketEvaluation, getClientState, getOperations, getStreamHealth, refreshStream } from "../lib/api"
+import {
+  getBracket,
+  getBracketEvaluation,
+  getClientState,
+  getModelActivity,
+  getOperations,
+  getStreamHealth,
+  refreshStream,
+  runBracket
+} from "../lib/api"
 import { getModelPickName, getModelVerdict, matchupLabel } from "../lib/matchup-helpers"
-import type { BracketEvaluation, ClientState, LiveReport, Matchup, MatchupConnections, Round, TournamentBracket } from "../lib/types"
+import type { BracketEvaluation, ClientState, LiveReport, Matchup, MatchupConnections, ModelActivity, Round, TournamentBracket } from "../lib/types"
 
-const AUTO_REFRESH_MS = 30 * 1000
-const CLIENT_STATE_POLL_MS = 30 * 1000
 const PREDICTION_QUEUE_LIMIT = 4
 
 type PredictionQueueItem = {
@@ -272,6 +279,8 @@ function DashboardPage() {
   const [predictionQueue, setPredictionQueue] = useState<PredictionQueueItem[]>([])
   const previousMatchupsRef = useRef<Map<string, Matchup>>(new Map())
   const seenReportIdsRef = useRef<Set<string>>(new Set())
+  const liveUpdateRevisionRef = useRef<string | null>(null)
+  const previousDetailMatchupIdRef = useRef<string | null>(null)
   const queueTimeoutRef = useRef<number | null>(null)
   const detailPopupRef = useRef<HTMLDivElement | null>(null)
   const boardRevisionRef = useRef<string | null | undefined>(undefined)
@@ -297,23 +306,19 @@ function DashboardPage() {
     queryFn: () => getBracket(useOptimalSimulations ? null : simulations),
     initialData: cachedBracket,
     initialDataUpdatedAt: 0,
-    refetchOnWindowFocus: false,
-    refetchInterval: (query) => {
-      if (!autoRefresh) {
-        return false
-      }
-
-      const currentBracket = query.state.data as TournamentBracket | undefined
-      return hasLiveMatchups(currentBracket)
-        ? AUTO_REFRESH_MS
-        : false
-    }
+    refetchOnWindowFocus: false
   })
   const evaluationQuery = useQuery<BracketEvaluation>({
     queryKey: ["bracket-evaluation", useOptimalSimulations ? "auto" : simulations],
     queryFn: () => getBracketEvaluation(useOptimalSimulations ? null : simulations),
     initialData: cachedEvaluation,
     initialDataUpdatedAt: 0,
+    refetchOnWindowFocus: false,
+    staleTime: 5 * 60 * 1000
+  })
+  const modelActivityQuery = useQuery<ModelActivity>({
+    queryKey: ["model-activity"],
+    queryFn: getModelActivity,
     refetchOnWindowFocus: false,
     staleTime: 5 * 60 * 1000
   })
@@ -327,9 +332,7 @@ function DashboardPage() {
     queryKey: ["client-state"],
     queryFn: getClientState,
     refetchOnWindowFocus: false,
-    staleTime: CLIENT_STATE_POLL_MS / 2,
-    refetchInterval: CLIENT_STATE_POLL_MS,
-    refetchIntervalInBackground: true
+    staleTime: 5 * 60 * 1000
   })
   const operationsQuery = useQuery({
     queryKey: ["operations"],
@@ -344,7 +347,8 @@ function DashboardPage() {
         queryClient.invalidateQueries({ queryKey: ["stream-health"] }),
         queryClient.invalidateQueries({ queryKey: ["operations"] }),
         queryClient.invalidateQueries({ queryKey: ["bracket"] }),
-        queryClient.invalidateQueries({ queryKey: ["bracket-evaluation"] })
+        queryClient.invalidateQueries({ queryKey: ["bracket-evaluation"] }),
+        queryClient.invalidateQueries({ queryKey: ["model-activity"] })
       ])
     }
   })
@@ -408,6 +412,40 @@ function DashboardPage() {
   }, [evaluationQuery.data, evaluationStorageKey])
 
   useEffect(() => {
+    if (typeof window === "undefined" || !autoRefresh || typeof EventSource === "undefined") {
+      return
+    }
+
+    const liveUpdates = new EventSource("/live-updates")
+    const handleLiveUpdate = (event: MessageEvent<string>) => {
+      let payload: { revision?: string } | undefined
+      try {
+        payload = JSON.parse(event.data) as { revision?: string }
+      } catch {
+        return
+      }
+
+      if (!payload?.revision || payload.revision === liveUpdateRevisionRef.current) {
+        return
+      }
+
+      liveUpdateRevisionRef.current = payload.revision
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["client-state"] }),
+        queryClient.invalidateQueries({ queryKey: ["stream-health"] }),
+        queryClient.invalidateQueries({ queryKey: ["operations"] })
+      ])
+    }
+
+    liveUpdates.addEventListener("live-update", handleLiveUpdate as EventListener)
+
+    return () => {
+      liveUpdates.removeEventListener("live-update", handleLiveUpdate as EventListener)
+      liveUpdates.close()
+    }
+  }, [autoRefresh, queryClient])
+
+  useEffect(() => {
     const boardRevision = clientStateQuery.data?.board_revision ?? null
     if (boardRevisionRef.current === undefined) {
       boardRevisionRef.current = boardRevision
@@ -421,12 +459,22 @@ function DashboardPage() {
     removeStoredJson(bracketStorageKey)
     removeStoredJson(evaluationStorageKey)
     void Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["stream-health"] }),
-      queryClient.invalidateQueries({ queryKey: ["operations"] }),
-      queryClient.invalidateQueries({ queryKey: ["bracket"] }),
-      queryClient.invalidateQueries({ queryKey: ["bracket-evaluation"] })
+      streamQuery.refetch(),
+      operationsQuery.refetch(),
+      bracketQuery.refetch(),
+      evaluationQuery.refetch(),
+      modelActivityQuery.refetch()
     ])
-  }, [bracketStorageKey, clientStateQuery.data?.board_revision, evaluationStorageKey, queryClient])
+  }, [
+    bracketQuery,
+    bracketStorageKey,
+    clientStateQuery.data?.board_revision,
+    evaluationQuery,
+    evaluationStorageKey,
+    modelActivityQuery,
+    operationsQuery,
+    streamQuery
+  ])
 
   useEffect(() => {
     if (typeof window === "undefined" || !clientStateQuery.data || reloadTriggeredRef.current) {
@@ -599,17 +647,28 @@ function DashboardPage() {
   }, [detailMatchup])
 
   useEffect(() => {
-    if (!detailMatchup || typeof window === "undefined" || !detailPopupRef.current) {
+    if (detailMatchupId === null) {
+      previousDetailMatchupIdRef.current = null
       return
     }
 
+    if (
+      typeof window === "undefined"
+      || !detailPopupRef.current
+      || !detailMatchup
+      || previousDetailMatchupIdRef.current === detailMatchupId
+    ) {
+      return
+    }
+
+    previousDetailMatchupIdRef.current = detailMatchupId
     window.requestAnimationFrame(() => {
       detailPopupRef.current?.scrollIntoView({
         behavior: "smooth",
         block: "start"
       })
     })
-  }, [detailMatchup])
+  }, [detailMatchup, detailMatchupId])
 
   const summarySeason = operationsQuery.data?.tournaments[0]
   const latestRun = operationsQuery.data?.watchRuns[0]
@@ -622,6 +681,7 @@ function DashboardPage() {
   const requestIssues = [
     bracketQuery.error instanceof Error ? `Bracket data: ${bracketQuery.error.message}` : null,
     evaluationQuery.error instanceof Error ? `Bracket evaluation: ${evaluationQuery.error.message}` : null,
+    modelActivityQuery.error instanceof Error ? `Model activity: ${modelActivityQuery.error.message}` : null,
     streamQuery.error instanceof Error ? `Stream health: ${streamQuery.error.message}` : null,
     clientStateQuery.error instanceof Error ? `Client state: ${clientStateQuery.error.message}` : null,
     operationsQuery.error instanceof Error ? `Operations feed: ${operationsQuery.error.message}` : null
@@ -668,9 +728,26 @@ function DashboardPage() {
   const regionMenuSummary = activeRegion
     ? `${regionGameCount(bracket, activeRegion)} games in view`
     : "Choose a region"
+  const latestModelRun = modelActivityQuery.data?.recent_runs[0]
   const modelRecordLabel = evaluationQuery.data?.evaluated_games
     ? `${evaluationQuery.data.correct_picks}/${evaluationQuery.data.evaluated_games}`
+    : modelActivityQuery.data?.run_count
+      ? "Awaiting finals"
+      : "--"
+  const modelRecordMeta = evaluationQuery.data?.evaluated_games
+    ? `${pct(evaluationQuery.data.pick_accuracy)} accuracy on settled games`
+    : modelActivityQuery.data?.current_prediction_count
+      ? `${modelActivityQuery.data.current_prediction_count} pending game predictions stored`
+      : "No prediction history stored yet"
+  const storedRunLabel = modelActivityQuery.data?.run_count
+    ? `${modelActivityQuery.data.run_count} saved`
     : "--"
+  const latestModelRunLabel = latestModelRun?.created_at
+    ? formatRelativeTime(latestModelRun.created_at)
+    : "No saved run"
+  const latestModelRunMeta = latestModelRun
+    ? `${latestModelRun.matchup_count} matchups at ${latestModelRun.simulations.toLocaleString()} sims`
+    : "Run the model to publish predictions"
   const selectedVerdict = selected ? getModelVerdict(selected) : null
   const hasPredictionQueue = predictionQueue.length > 0
   const dataTransferActive = hasPredictionQueue && predictionSyncing
@@ -679,13 +756,18 @@ function DashboardPage() {
     : "Prediction publish complete"
   const loaderCopy = predictionSyncing
     ? `${predictionQueue.length || 1} prediction ${predictionQueue.length === 1 ? "job" : "jobs"} moving through the frontend now.`
-    : `Latest prediction sync ${formatRelativeTime(latestPulseAt)}.`
+    : latestModelRun
+      ? `Saved run #${latestModelRun.id} with ${latestModelRun.matchup_count} matchup forecasts ${formatRelativeTime(latestModelRun.created_at)}.`
+      : `Latest prediction sync ${formatRelativeTime(latestPulseAt)}.`
   const effectiveSimulationCount = useOptimalSimulations
     ? simulationSettings?.optimal_simulations ?? simulations
     : simulations
   const simulationPlanSummary = useOptimalSimulations
     ? `Auto mode · ${effectiveSimulationCount.toLocaleString()} runs ready`
     : `Manual mode · ${simulations.toLocaleString()} runs ready`
+  const simulationActivitySummary = latestModelRun
+    ? `Latest saved run ${formatTime(latestModelRun.created_at)} - ${latestModelRun.matchup_count} matchup forecasts stored`
+    : "Run a simulation to store the latest board forecast for unsettled games."
   const heroMonitorSummary = selected
     ? `${selected.round_label} focus with ${activeRoundCount} games in view.`
     : activeRegion
@@ -772,8 +854,6 @@ function DashboardPage() {
     }
 
     const nextReports: LiveReport[] = []
-    let predictionRefreshNeeded = false
-
     allMatchups.forEach((matchup) => {
       const previous = previousMatchups.get(matchup.id)
       if (!previous) {
@@ -835,7 +915,6 @@ function DashboardPage() {
       const previousVerdict = getModelVerdict(previous)
 
       if (verdict.status !== previousVerdict.status && verdict.status !== "pending") {
-        predictionRefreshNeeded = true
         nextReports.push({
           id: `${matchup.id}:verdict:${verdict.status}:${verdict.actualWinner ?? "unknown"}`,
           matchupId: matchup.id,
@@ -851,17 +930,6 @@ function DashboardPage() {
 
     publishReports(nextReports)
     previousMatchupsRef.current = nextMatchups
-
-    if (predictionRefreshNeeded) {
-      queuePredictionRun(
-        "Auto rerun after official final",
-        "A finished game changed the path, so the remaining board is being republished."
-      )
-      void Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["bracket"] }),
-        queryClient.invalidateQueries({ queryKey: ["bracket-evaluation"] })
-      ])
-    }
   }, [allMatchups, metricReportsEnabled, mobileAlertsEnabled, notificationPermission, queryClient, usesDrawerMenu])
 
   function closeDrawerIfNeeded() {
@@ -934,14 +1002,16 @@ function DashboardPage() {
     setDetailMatchupId(null)
   }
 
-  function handleSimulationRun() {
+  async function handleSimulationRun() {
     queuePredictionRun(
       useOptimalSimulations ? "Optimal prediction run queued" : "Manual prediction run queued",
       useOptimalSimulations
         ? `Running the current auto-selected plan${simulationSettings ? ` at ${simulationSettings.optimal_simulations.toLocaleString()} simulations` : ""}.`
         : `Publishing a manual rerun at ${simulations.toLocaleString()} simulations.`
     )
-    void Promise.all([bracketQuery.refetch(), evaluationQuery.refetch()])
+    await runBracket(useOptimalSimulations ? null : simulations)
+    await Promise.all([bracketQuery.refetch(), evaluationQuery.refetch()])
+    await modelActivityQuery.refetch()
   }
 
   function handleOfficialRefresh() {
@@ -1217,16 +1287,27 @@ function DashboardPage() {
 
                         <div className="hero-monitor__grid">
                           <div className="hero-monitor__metric">
-                            <Text className="hero-monitor__label">Round in view</Text>
+                            <Text className="hero-monitor__label">Current round</Text>
                             <Text className="hero-monitor__value">{selectedRoundLabel || "--"}</Text>
                           </div>
                           <div className="hero-monitor__metric">
                             <Text className="hero-monitor__label">Model record</Text>
                             <Text className="hero-monitor__value">{modelRecordLabel}</Text>
+                            <Text className="hero-monitor__meta">{modelRecordMeta}</Text>
                           </div>
                           <div className="hero-monitor__metric">
-                            <Text className="hero-monitor__label">Latest sync</Text>
-                            <Text className="hero-monitor__value">{formatRelativeTime(latestPulseAt)}</Text>
+                            <Text className="hero-monitor__label">Stored runs</Text>
+                            <Text className="hero-monitor__value">{storedRunLabel}</Text>
+                            <Text className="hero-monitor__meta">
+                              {modelActivityQuery.data?.stored_matchup_count
+                                ? `${modelActivityQuery.data.stored_matchup_count} matchup forecasts archived`
+                                : "Prediction history will appear here"}
+                            </Text>
+                          </div>
+                          <div className="hero-monitor__metric">
+                            <Text className="hero-monitor__label">Last model run</Text>
+                            <Text className="hero-monitor__value">{latestModelRunLabel}</Text>
+                            <Text className="hero-monitor__meta">{latestModelRunMeta}</Text>
                           </div>
                         </div>
 
@@ -1235,7 +1316,12 @@ function DashboardPage() {
                           <Text className="hero-monitor__label">Live now</Text>
                           <div className="hero-live-strip__list">
                             {liveMatchups.map((matchup) => (
-                              <div key={matchup.id} className="hero-live-strip__item">
+                              <UnstyledButton
+                                key={matchup.id}
+                                className="hero-live-strip__item"
+                                onClick={() => handleMatchupInspect(matchup)}
+                                aria-label={`Inspect live game ${matchupLabel(matchup)}`}
+                              >
                                 <div className="hero-live-strip__body">
                                   <Text className="hero-live-strip__title">{matchupLabel(matchup)}</Text>
                                   <Text className="hero-live-strip__copy">{liveWindowLabel(matchup)}</Text>
@@ -1245,7 +1331,7 @@ function DashboardPage() {
                                     ? `${matchup.state.team_a_score}-${matchup.state.team_b_score}`
                                     : pct(matchup.win_probability)}
                                 </Text>
-                              </div>
+                              </UnstyledButton>
                             ))}
                           </div>
                         </div>
@@ -1264,6 +1350,7 @@ function DashboardPage() {
                       Run the current plan or pull fresh official data from the board.
                     </Text>
                     <Text className="hero-command__meta">{simulationPlanSummary}</Text>
+                    <Text className="hero-command__detail">{simulationActivitySummary}</Text>
                   </div>
 
                   <div className="hero-command__actions">

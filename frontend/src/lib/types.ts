@@ -98,6 +98,41 @@ export type BracketEvaluation = {
   simulation_settings: SimulationSettings
 }
 
+export type ModelActivityRun = {
+  id: number
+  season: number
+  simulations: number
+  model_version: string
+  matchup_count: number
+  created_at: string
+}
+
+export type ModelActivityMonitor = {
+  captured_at: string
+  model_version: string | null
+  evaluated_games: number
+  correct_picks: number
+  pick_accuracy: number
+  average_brier: number
+  average_log_loss: number
+  meets_target: boolean
+  calibration_ready: boolean
+  tuning_sample_size: number
+  lineup_feature_coverage_pct: number
+  simulation_settings: SimulationSettings | null
+}
+
+export type ModelActivity = {
+  season: number
+  run_count: number
+  stored_matchup_count: number
+  current_prediction_count: number
+  evaluated_prediction_count: number
+  latest_run_at: string | null
+  recent_runs: ModelActivityRun[]
+  latest_monitor: ModelActivityMonitor | null
+}
+
 export type StreamHealth = {
   checked_at: string
   status: string

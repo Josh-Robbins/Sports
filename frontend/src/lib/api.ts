@@ -1,6 +1,7 @@
 import type {
   BracketEvaluation,
   ClientState,
+  ModelActivity,
   OperationsPayload,
   StreamHealth,
   StreamRefreshResponse,
@@ -26,9 +27,18 @@ export function getBracket(simulations?: number | null): Promise<TournamentBrack
   return fetchJson<TournamentBracket>(`/bracket${query}`)
 }
 
+export function runBracket(simulations?: number | null): Promise<TournamentBracket> {
+  const query = typeof simulations === "number" ? `?simulations=${simulations}` : ""
+  return fetchJson<TournamentBracket>(`/bracket/run${query}`, { method: "POST" })
+}
+
 export function getBracketEvaluation(simulations?: number | null): Promise<BracketEvaluation> {
   const query = typeof simulations === "number" ? `?simulations=${simulations}` : ""
   return fetchJson<BracketEvaluation>(`/bracket/evaluation${query}`)
+}
+
+export function getModelActivity(): Promise<ModelActivity> {
+  return fetchJson<ModelActivity>("/model-activity")
 }
 
 export function getStreamHealth(): Promise<StreamHealth> {

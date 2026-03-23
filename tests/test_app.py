@@ -312,6 +312,63 @@ class FakeHTTPClient:
                 content_type="application/json",
                 status_code=200,
             )
+        if "site.api.espn.com" in url and "scoreboard" in url:
+            scoreboard_payload = {"events": []}
+            if self.second_round_result:
+                scoreboard_payload["events"].append(
+                    {
+                        "date": "2026-03-22T23:00:00Z",
+                        "status": {
+                            "period": 2,
+                            "displayClock": "0:00",
+                            "type": {
+                                "state": "post",
+                                "detail": "Final",
+                                "shortDetail": "Final",
+                            },
+                        },
+                        "competitions": [
+                            {
+                                "competitors": [
+                                    {
+                                        "homeAway": "home",
+                                        "winner": self.second_round_result == "TCU",
+                                        "score": (
+                                            "74" if self.second_round_result == "TCU" else "67"
+                                        ),
+                                        "team": {
+                                            "displayName": "TCU Horned Frogs",
+                                            "shortDisplayName": "TCU",
+                                            "location": "TCU",
+                                            "name": "Horned Frogs",
+                                            "color": "4D1979",
+                                        },
+                                    },
+                                    {
+                                        "homeAway": "away",
+                                        "winner": self.second_round_result == "Duke",
+                                        "score": (
+                                            "72" if self.second_round_result == "Duke" else "68"
+                                        ),
+                                        "team": {
+                                            "displayName": "Duke Blue Devils",
+                                            "shortDisplayName": "Duke",
+                                            "location": "Duke",
+                                            "name": "Blue Devils",
+                                            "color": "001A57",
+                                        },
+                                    },
+                                ]
+                            }
+                        ],
+                    }
+                )
+            return FetchedDocument(
+                url=url,
+                content=json.dumps(scoreboard_payload).encode("utf-8"),
+                content_type="application/json",
+                status_code=200,
+            )
         return FetchedDocument(
             url=url,
             content=(
@@ -608,6 +665,51 @@ class FastAPITests(unittest.TestCase):
                 self.assertIn("overall_bias", evaluation_body["calibration"])
                 self.assertNotIn("tuning", evaluation_body)
 
+                model_activity = client.get("/model-activity")
+                self.assertEqual(model_activity.status_code, 200)
+                model_activity_body = model_activity.json()
+                self.assertEqual(model_activity_body["season"], 2026)
+                self.assertEqual(model_activity_body["run_count"], 0)
+                self.assertEqual(model_activity_body["current_prediction_count"], 0)
+                self.assertEqual(model_activity_body["evaluated_prediction_count"], 0)
+                self.assertFalse(model_activity_body["recent_runs"])
+                self.assertEqual(
+                    model_activity_body["latest_monitor"]["evaluated_games"],
+                    0,
+                )
+                self.assertEqual(
+                    model_activity_body["latest_monitor"]["simulation_settings"][
+                        "selected_simulations"
+                    ],
+                    1000,
+                )
+
+                published_bracket = client.post("/bracket/run?simulations=1000")
+                self.assertEqual(published_bracket.status_code, 200)
+
+                model_activity = client.get("/model-activity")
+                self.assertEqual(model_activity.status_code, 200)
+                model_activity_body = model_activity.json()
+                self.assertEqual(model_activity_body["season"], 2026)
+                self.assertEqual(model_activity_body["run_count"], 1)
+                self.assertEqual(model_activity_body["current_prediction_count"], 1)
+                self.assertEqual(model_activity_body["evaluated_prediction_count"], 0)
+                self.assertTrue(model_activity_body["recent_runs"])
+                self.assertEqual(
+                    model_activity_body["recent_runs"][0]["matchup_count"],
+                    1,
+                )
+                self.assertEqual(
+                    model_activity_body["latest_monitor"]["evaluated_games"],
+                    0,
+                )
+                self.assertEqual(
+                    model_activity_body["latest_monitor"]["simulation_settings"][
+                        "selected_simulations"
+                    ],
+                    1000,
+                )
+
                 predicted_winner_name = second_round_matchup["predicted_winner"]["name"]
                 fake_http_client.second_round_result = (
                     "TCU" if predicted_winner_name == "Duke" else "Duke"
@@ -655,6 +757,22 @@ class FastAPITests(unittest.TestCase):
                 persisted_evaluation_body = persisted_evaluation.json()
                 self.assertEqual(persisted_evaluation_body["evaluated_games"], 1)
                 self.assertEqual(persisted_evaluation_body["correct_picks"], 0)
+
+                post_result_model_activity = client.get("/model-activity")
+                self.assertEqual(post_result_model_activity.status_code, 200)
+                post_result_model_activity_body = post_result_model_activity.json()
+                self.assertEqual(
+                    post_result_model_activity_body["evaluated_prediction_count"],
+                    1,
+                )
+                self.assertEqual(
+                    post_result_model_activity_body["latest_monitor"]["evaluated_games"],
+                    1,
+                )
+                self.assertEqual(
+                    post_result_model_activity_body["latest_monitor"]["correct_picks"],
+                    0,
+                )
 
                 app.state.backend_loaded_revision = "stale-process"
                 stale_client_state = client.get("/client-state")

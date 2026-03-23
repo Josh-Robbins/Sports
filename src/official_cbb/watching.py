@@ -5,8 +5,9 @@ from datetime import datetime, timedelta, timezone
 
 from .defaults import DEFAULT_YEAR_ROUND_WATCHES
 from .http_client import OfficialHTTPClient
-from .services import TeamContextService
+from .services import NCAATournamentIngestionService, TeamContextService
 from .store import OfficialCBBStore, SnapshotRecord, utc_now_iso
+from .tournament import TournamentService
 
 
 def _parse_iso(value: str | None) -> datetime | None:
@@ -59,6 +60,7 @@ class StreamHealthSummary:
 
 class SourceWatchService:
     overdue_multiplier = 2
+    tournament_refresh_watch_types = frozenset({"scoreboard", "scoreboard_api"})
 
     def __init__(self, store: OfficialCBBStore, http_client: OfficialHTTPClient) -> None:
         self.store = store
@@ -145,6 +147,113 @@ class SourceWatchService:
         for watch in watches:
             results.append(self.run_watch(int(watch["id"])))
         return results
+
+    def sync_tournaments_for_results(self, results: list[SourceWatchRunResult]) -> list[int]:
+        seasons_to_sync: dict[int, int] = {}
+        for result in results:
+            if result.outcome != "updated" or result.snapshot is None:
+                continue
+            watch = self.store.get_source_watch(result.watch_id)
+            if watch is None:
+                continue
+            if str(watch["watch_type"]) not in self.tournament_refresh_watch_types:
+                continue
+            season = watch["season"]
+            if season is None:
+                tournaments = self.store.list_tournaments()
+                if not tournaments:
+                    continue
+                season = tournaments[0]["season"]
+            if season is None:
+                continue
+            resolved_season = int(season)
+            tournament = self.store.get_tournament(resolved_season)
+            ncaa_season_year = (
+                int(tournament["ncaa_season_year"])
+                if tournament is not None and tournament["ncaa_season_year"] is not None
+                else resolved_season - 1
+            )
+            seasons_to_sync[resolved_season] = ncaa_season_year
+
+        if not seasons_to_sync:
+            return []
+
+        service = NCAATournamentIngestionService(self.store, self.http_client)
+        synced_seasons: list[int] = []
+        for season in sorted(seasons_to_sync):
+            before_signature = self._official_result_signature(season)
+            service.sync_tournament(
+                season=season,
+                ncaa_season_year=seasons_to_sync[season],
+            )
+            after_signature = self._official_result_signature(season)
+            if after_signature != before_signature and after_signature:
+                TournamentService(store=self.store, season=season).build_bracket(
+                    persist_predictions=True
+                )
+            synced_seasons.append(season)
+        return synced_seasons
+
+    def _official_result_signature(
+        self,
+        season: int,
+    ) -> tuple[tuple[int, str, int | None, int | None], ...]:
+        games = {
+            int(row["id"]): dict(row)
+            for row in self.store.list_tournament_games(season)
+        }
+        teams_by_game: dict[int, list[dict[str, object]]] = {}
+        for row in self.store.list_tournament_game_teams(season):
+            teams_by_game.setdefault(int(row["tournament_game_id"]), []).append(dict(row))
+
+        signature: list[tuple[int, str, int | None, int | None]] = []
+        for game_id, game in games.items():
+            slots = sorted(
+                teams_by_game.get(game_id, []),
+                key=lambda row: int(row["slot_number"]),
+            )
+            if len(slots) < 2:
+                continue
+            winner_name = next(
+                (
+                    str(slot["display_name"])
+                    for slot in slots
+                    if bool(slot.get("is_winner")) and slot.get("display_name")
+                ),
+                None,
+            )
+            status = self._normalized_status(game)
+            if winner_name is None and status not in {"final", "post", "complete"}:
+                continue
+            if winner_name is None:
+                scored_slots = [slot for slot in slots if slot.get("score") is not None]
+                if len(scored_slots) != 2:
+                    continue
+                left_score = int(scored_slots[0]["score"])
+                right_score = int(scored_slots[1]["score"])
+                if left_score == right_score:
+                    continue
+                winner_name = str(
+                    max(scored_slots, key=lambda row: int(row["score"]))["display_name"]
+                )
+            signature.append(
+                (
+                    game_id,
+                    winner_name,
+                    int(slots[0]["score"]) if slots[0].get("score") is not None else None,
+                    int(slots[1]["score"]) if slots[1].get("score") is not None else None,
+                )
+            )
+        return tuple(sorted(signature))
+
+    def _normalized_status(self, game: dict[str, object]) -> str:
+        raw_status = str(
+            game.get("status_code_display")
+            or game.get("gamestate_display")
+            or game.get("game_state")
+            or ""
+        )
+        return "".join(ch for ch in raw_status.strip().lower() if ch.isalnum())
 
     def get_stream_health(self) -> StreamHealthSummary:
         now = datetime.now(timezone.utc)

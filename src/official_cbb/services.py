@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from .http_client import OfficialHTTPClient
 from .parsers import (
+    merge_espn_scoreboard_into_ncaa_bracket_payload,
     merge_ncaa_bracket_payloads,
     parse_document_summary,
     parse_json_document,
@@ -849,6 +851,10 @@ class SourceCoverageReadinessService:
 class NCAATournamentIngestionService:
     SCORES_BRACKET_URL = "https://sdataprod.ncaa.com/"
     TEAM_STATS_URL_TEMPLATE = "https://data.ncaa.com/prod/mml/{season}/mobile/bracket_iq/ncaa_team_stats.json"
+    ESPN_SCOREBOARD_URL = (
+        "https://site.api.espn.com/apis/site/v2/sports/basketball/"
+        "mens-college-basketball/scoreboard"
+    )
     SCORES_BRACKET_SHA = "e5746c1f7317fbbb07928dee293eb92e7fa30cc349e5ed0c20e45fa94aacc22e"
     OFFICIAL_BRACKET_SHA = "58cd1e8be6f2902dd6d7fed23392b885c7349ea6ff04b740f95cfe8f8c226595"
     WEB_HEADERS = {
@@ -924,6 +930,23 @@ class NCAATournamentIngestionService:
             parse_json_document(bracket_fetch.content),
             official_bracket_payload,
         )
+        espn_payloads: list[dict[str, Any]] = []
+        for params in self._espn_scoreboard_requests(bracket_payload):
+            try:
+                espn_scoreboard_fetch = self.http_client.fetch(
+                    self.ESPN_SCOREBOARD_URL,
+                    params=params,
+                    follow_redirects=False,
+                )
+                espn_payloads.append(parse_json_document(espn_scoreboard_fetch.content))
+            except Exception:
+                # Keep the official NCAA bracket sync resilient if ESPN is unavailable.
+                continue
+        for espn_payload in espn_payloads:
+            bracket_payload = merge_espn_scoreboard_into_ncaa_bracket_payload(
+                bracket_payload,
+                espn_payload,
+            )
         bracket_summary = summarize_ncaa_scores_bracket(bracket_payload)
         bracket_snapshot = self.store.store_snapshot_content(
             source_slug="ncaa",
@@ -974,3 +997,31 @@ class NCAATournamentIngestionService:
             bracket_summary=bracket_summary,
             team_stats_summary=team_stats_summary,
         )
+
+    def _espn_scoreboard_requests(
+        self,
+        bracket_payload: dict[str, Any],
+    ) -> list[dict[str, str] | None]:
+        requests: list[dict[str, str] | None] = [None]
+        seen_dates: set[str] = set()
+        contests = bracket_payload.get("data", {}).get("mmlContests", [])
+        if not isinstance(contests, list):
+            return requests
+        for contest in contests:
+            start_date = contest.get("startDate")
+            if not isinstance(start_date, str):
+                continue
+            date_key = self._espn_scoreboard_date_key(start_date)
+            if date_key is None or date_key in seen_dates:
+                continue
+            seen_dates.add(date_key)
+            requests.append({"dates": date_key})
+        return requests
+
+    @staticmethod
+    def _espn_scoreboard_date_key(value: str) -> str | None:
+        try:
+            parsed = datetime.strptime(value.strip(), "%m/%d/%Y")
+        except ValueError:
+            return None
+        return parsed.strftime("%Y%m%d")

@@ -611,6 +611,55 @@ class OfficialCBBStore:
                 ],
             )
 
+    def list_bracket_prediction_runs(
+        self,
+        season: int,
+        limit: int = 10,
+    ) -> list[sqlite3.Row]:
+        limit = max(1, min(limit, 50))
+        with self.session() as conn:
+            return conn.execute(
+                """
+                SELECT
+                    bpr.id,
+                    bpr.season,
+                    bpr.simulations,
+                    bpr.model_version,
+                    bpr.created_at,
+                    COUNT(bpm.id) AS matchup_count
+                FROM bracket_prediction_runs bpr
+                LEFT JOIN bracket_prediction_matchups bpm ON bpm.run_id = bpr.id
+                WHERE bpr.season = ?
+                GROUP BY
+                    bpr.id,
+                    bpr.season,
+                    bpr.simulations,
+                    bpr.model_version,
+                    bpr.created_at
+                ORDER BY bpr.id DESC
+                LIMIT ?
+                """,
+                (season, limit),
+            ).fetchall()
+
+    def summarize_bracket_prediction_activity(self, season: int) -> sqlite3.Row | None:
+        with self.session() as conn:
+            return conn.execute(
+                """
+                SELECT
+                    COUNT(DISTINCT bpr.id) AS run_count,
+                    COUNT(bpm.id) AS stored_matchup_count,
+                    COUNT(bpe.id) AS evaluated_prediction_count,
+                    MAX(bpr.created_at) AS latest_run_at
+                FROM bracket_prediction_runs bpr
+                LEFT JOIN bracket_prediction_matchups bpm ON bpm.run_id = bpr.id
+                LEFT JOIN bracket_prediction_evaluations bpe
+                    ON bpe.prediction_matchup_id = bpm.id
+                WHERE bpr.season = ?
+                """,
+                (season,),
+            ).fetchone()
+
     def list_latest_pregame_predictions(self, season: int) -> list[sqlite3.Row]:
         with self.session() as conn:
             return conn.execute(

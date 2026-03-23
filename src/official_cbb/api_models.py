@@ -482,3 +482,38 @@ class BracketEvaluationResponse(BaseModel):
     seed_gap_metrics: list[BracketEvaluationSeedGapResponse] = Field(default_factory=list)
     calibration: BracketCalibrationResponse
     simulation_settings: SimulationSettingsResponse
+
+
+class ModelActivityRunResponse(BaseModel):
+    id: int
+    season: int
+    simulations: int
+    model_version: str
+    matchup_count: int
+    created_at: str
+
+
+class ModelActivityMonitorResponse(BaseModel):
+    captured_at: str
+    model_version: str | None = None
+    evaluated_games: int
+    correct_picks: int
+    pick_accuracy: float
+    average_brier: float
+    average_log_loss: float
+    meets_target: bool
+    calibration_ready: bool
+    tuning_sample_size: int
+    lineup_feature_coverage_pct: float
+    simulation_settings: SimulationSettingsResponse | None = None
+
+
+class ModelActivityResponse(BaseModel):
+    season: int
+    run_count: int
+    stored_matchup_count: int
+    current_prediction_count: int
+    evaluated_prediction_count: int
+    latest_run_at: str | None = None
+    recent_runs: list[ModelActivityRunResponse] = Field(default_factory=list)
+    latest_monitor: ModelActivityMonitorResponse | None = None

@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import json
 import re
+from datetime import datetime
 from typing import Any
 
 from selectolax.parser import HTMLParser
@@ -103,6 +104,40 @@ def merge_ncaa_bracket_payloads(
             contest["broadcaster"] = official_contest["broadcaster"]
         if not contest.get("teams") and official_contest.get("teams"):
             contest["teams"] = official_contest["teams"]
+    return merged
+
+
+def merge_espn_scoreboard_into_ncaa_bracket_payload(
+    bracket_payload: dict[str, Any],
+    espn_payload: dict[str, Any],
+) -> dict[str, Any]:
+    merged = copy.deepcopy(bracket_payload)
+    contests = merged.get("data", {}).get("mmlContests", [])
+    events = espn_payload.get("events", [])
+    if not isinstance(contests, list):
+        raise ValueError("Expected 'data.mmlContests' in bracket payload to be a list.")
+    if not isinstance(events, list):
+        raise ValueError("Expected 'events' in ESPN payload to be a list.")
+
+    unmatched_events = list(events)
+    for contest in contests:
+        matched_event: dict[str, Any] | None = None
+        mapped_competitors: list[dict[str, Any]] | None = None
+
+        for event in unmatched_events:
+            competitors = _aligned_espn_competitors(contest, event)
+            if competitors is None:
+                continue
+            matched_event = event
+            mapped_competitors = competitors
+            break
+
+        if matched_event is None or mapped_competitors is None:
+            continue
+
+        _overlay_espn_event_on_contest(contest, matched_event, mapped_competitors)
+        unmatched_events.remove(matched_event)
+
     return merged
 
 
@@ -209,6 +244,179 @@ def parse_official_availability_html(
         )
 
     return {"reports": reports}
+
+
+def _aligned_espn_competitors(
+    contest: dict[str, Any],
+    event: dict[str, Any],
+) -> list[dict[str, Any]] | None:
+    contest_teams = contest.get("teams", [])
+    competitions = event.get("competitions", [])
+    if not isinstance(contest_teams, list) or len(contest_teams) < 2:
+        return None
+    if not isinstance(competitions, list) or not competitions:
+        return None
+
+    competitors = competitions[0].get("competitors", [])
+    if not isinstance(competitors, list) or len(competitors) < 2:
+        return None
+
+    contest_team_keys = [_team_name_keys(team) for team in contest_teams[:2]]
+    competitor_keys = [
+        _team_name_keys(competitor.get("team", {}))
+        for competitor in competitors[:2]
+    ]
+
+    if _team_sets_match(contest_team_keys, competitor_keys):
+        return competitors[:2]
+    if _team_sets_match(contest_team_keys, [competitor_keys[1], competitor_keys[0]]):
+        return [competitors[1], competitors[0]]
+    return None
+
+
+def _overlay_espn_event_on_contest(
+    contest: dict[str, Any],
+    event: dict[str, Any],
+    competitors: list[dict[str, Any]],
+) -> None:
+    status = event.get("status", {})
+    status_type = status.get("type", {}) if isinstance(status, dict) else {}
+    state = str(status_type.get("state") or "").strip().lower()
+
+    contest["gameState"] = _espn_game_state(state, contest.get("gameState"))
+    contest["gameStateCode"] = _espn_game_state_code(state, contest.get("gameStateCode"))
+    contest["gamestateDisplay"] = _espn_gamestate_display(status, status_type, contest)
+    contest["statusCodeDisplay"] = _espn_status_display(state, contest.get("statusCodeDisplay"))
+
+    if state == "post":
+        contest["currentPeriod"] = "FINAL"
+        contest["contestClock"] = ""
+    else:
+        display_clock = (
+            str(status.get("displayClock") or "").strip()
+            if isinstance(status, dict)
+            else ""
+        )
+        contest["currentPeriod"] = contest.get("currentPeriod")
+        contest["contestClock"] = display_clock or contest.get("contestClock")
+    contest["period"] = status.get("period") if isinstance(status, dict) else contest.get("period")
+
+    if not contest.get("startTimeEpoch"):
+        event_date = event.get("date")
+        if isinstance(event_date, str):
+            epoch = _iso_datetime_to_epoch(event_date)
+            if epoch is not None:
+                contest["startTimeEpoch"] = epoch
+                contest["hasStartTime"] = True
+
+    contest_teams = contest.get("teams", [])
+    for contest_team, competitor in zip(contest_teams[:2], competitors, strict=False):
+        score = competitor.get("score")
+        contest_team["score"] = _coerce_int(score)
+        contest_team["isWinner"] = bool(competitor.get("winner"))
+        home_away = str(competitor.get("homeAway") or "").strip().lower()
+        if home_away:
+            contest_team["isHome"] = home_away == "home"
+        color = (competitor.get("team") or {}).get("color")
+        if color:
+            contest_team["color"] = f"#{color}" if not str(color).startswith("#") else color
+
+
+def _team_sets_match(
+    left: list[set[str]],
+    right: list[set[str]],
+) -> bool:
+    return bool(left[0] & right[0]) and bool(left[1] & right[1])
+
+
+def _team_name_keys(team: dict[str, Any]) -> set[str]:
+    values = [
+        team.get("nameShort"),
+        team.get("shortDisplayName"),
+        team.get("displayName"),
+        team.get("location"),
+        team.get("name"),
+        team.get("nickname"),
+        team.get("seoname"),
+    ]
+    normalized: set[str] = set()
+    for value in values:
+        if not value:
+            continue
+        normalized_value = _normalize_team_name(str(value))
+        if normalized_value:
+            normalized.add(normalized_value)
+    return normalized
+
+
+def _normalize_team_name(value: str) -> str:
+    lowered = value.strip().lower().replace("&", "and")
+    return re.sub(r"[^a-z0-9]+", "", lowered)
+
+
+def _espn_game_state(state: str, current_value: Any) -> Any:
+    return {
+        "pre": "P",
+        "in": "I",
+        "post": "F",
+    }.get(state, current_value)
+
+
+def _espn_game_state_code(state: str, current_value: Any) -> Any:
+    return {
+        "pre": 1,
+        "in": 3,
+        "post": 4,
+    }.get(state, current_value)
+
+
+def _espn_status_display(state: str, current_value: Any) -> Any:
+    return {
+        "pre": "pre",
+        "in": "live",
+        "post": "final",
+    }.get(state, current_value)
+
+
+def _espn_gamestate_display(
+    status: dict[str, Any],
+    status_type: dict[str, Any],
+    contest: dict[str, Any],
+) -> str | Any:
+    if not isinstance(status, dict):
+        return contest.get("gamestateDisplay")
+    detail = str(
+        status_type.get("detail")
+        or status_type.get("shortDetail")
+        or status_type.get("description")
+        or ""
+    ).strip()
+    if detail:
+        return detail
+    if str(status_type.get("state") or "").strip().lower() == "in":
+        return "Live"
+    return contest.get("gamestateDisplay")
+
+
+def _coerce_int(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _iso_datetime_to_epoch(value: str) -> int | None:
+    normalized = value.strip()
+    if not normalized:
+        return None
+    if normalized.endswith("Z"):
+        normalized = normalized[:-1] + "+00:00"
+    try:
+        return int(datetime.fromisoformat(normalized).timestamp())
+    except ValueError:
+        return None
 
 
 def _normalize_header(value: str) -> str:

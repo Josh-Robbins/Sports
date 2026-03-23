@@ -125,9 +125,9 @@ class TournamentService:
         self._model_tuning: dict[str, Any] | None = None
         self._simulation_settings: dict[str, Any] | None = None
 
-    def build_bracket(self) -> dict[str, Any]:
+    def build_bracket(self, *, persist_predictions: bool = True) -> dict[str, Any]:
         if self.store is not None:
-            stored = self._build_from_store()
+            stored = self._build_from_store(persist_predictions=persist_predictions)
             if stored is not None:
                 return stored
         return self._build_legacy_bracket()
@@ -184,7 +184,7 @@ class TournamentService:
             "simulation_settings": self._simulation_settings,
         }
 
-    def _build_from_store(self) -> dict[str, Any] | None:
+    def _build_from_store(self, *, persist_predictions: bool) -> dict[str, Any] | None:
         context = self._load_tournament_context()
         if context is None:
             return None
@@ -339,7 +339,8 @@ class TournamentService:
             "regions": regions,
             "finals": finals,
         }
-        self._persist_prediction_run(context, bracket)
+        if persist_predictions:
+            self._persist_prediction_run(context, bracket)
         return bracket
 
     def _load_tournament_context(self) -> TournamentContext | None:
@@ -1519,7 +1520,7 @@ class TournamentService:
         if locked_winner is not None or normalized_status in {"final", "post", "complete"}:
             return MatchupState(
                 status="final",
-                label="Official final" if locked_winner is not None else "Final",
+                label="Final",
                 is_official=locked_winner is not None,
                 team_a_score=team_a_score,
                 team_b_score=team_b_score,

@@ -255,9 +255,9 @@ export function DetailPanel({
                 <Text className="stat-tile__copy">Model edge</Text>
               </Paper>
               <Paper className="stat-tile" radius="lg" p="md">
-                <Text className="stat-tile__label">Simulated share</Text>
+                <Text className="stat-tile__label">Sim win rate</Text>
                 <Text className="stat-tile__value">{selected ? pct(selected.simulated_win_pct) : "--"}</Text>
-                <Text className="stat-tile__copy">Simulation result</Text>
+                <Text className="stat-tile__copy">Monte Carlo win rate</Text>
               </Paper>
               <Paper className="stat-tile" radius="lg" p="md">
                 <Text className="stat-tile__label">Game state</Text>

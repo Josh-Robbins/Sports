@@ -230,7 +230,7 @@ export function MatchupCard({
           </div>
           <div className="matchup-card__footer-side">
             <Text className="matchup-card__footer-side-label">
-              {matchup.state.team_a_score !== null && matchup.state.team_b_score !== null ? "Score" : "Sim share"}
+              {matchup.state.team_a_score !== null && matchup.state.team_b_score !== null ? "Score" : "Sim win rate"}
             </Text>
             <Text className="matchup-card__footer-value">
               {matchup.state.team_a_score !== null && matchup.state.team_b_score !== null
