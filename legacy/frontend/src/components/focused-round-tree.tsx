@@ -256,7 +256,7 @@ export function FocusedRoundTree({
   selectedId: string | null
   compactCards: boolean
   stacked?: boolean
-  onSelect: (matchup: Matchup) => void
+  onSelect: (matchup: Matchup, anchorElement?: HTMLElement | null) => void
 }) {
   const boardRef = useRef<HTMLDivElement | null>(null)
   const visibleRounds = rounds

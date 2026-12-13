@@ -10,6 +10,7 @@ import urllib.request
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from html import unescape
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,12 @@ from .schema import SCHEMA_SQL
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def _decode_feed_text(value: Any) -> Any:
+    if isinstance(value, str):
+        return unescape(value)
+    return value
 
 
 @dataclass(slots=True)
@@ -60,7 +67,11 @@ class OfficialCBBStore:
     def connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 5000")
         conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
+        conn.execute("PRAGMA temp_store = MEMORY")
         return conn
 
     @contextmanager
@@ -81,6 +92,8 @@ class OfficialCBBStore:
             self._migrate_source_registry_authority_levels(conn)
             self._repair_legacy_source_registry_foreign_keys(conn)
             self._repair_remaining_legacy_foreign_keys(conn)
+            self._normalize_html_entities(conn)
+            self._ensure_performance_indexes(conn)
 
     def seed_default_sources(self) -> None:
         for source in DEFAULT_SOURCES:
@@ -664,6 +677,16 @@ class OfficialCBBStore:
         with self.session() as conn:
             return conn.execute(
                 """
+                WITH latest_runs AS (
+                    SELECT
+                        bpm.tournament_game_id,
+                        MAX(bpm.run_id) AS latest_run_id
+                    FROM bracket_prediction_matchups bpm
+                    JOIN bracket_prediction_runs bpr ON bpr.id = bpm.run_id
+                    WHERE bpr.season = ?
+                      AND bpm.state_is_official = 0
+                    GROUP BY bpm.tournament_game_id
+                )
                 SELECT
                     bpm.id,
                     bpm.run_id,
@@ -695,24 +718,38 @@ class OfficialCBBStore:
                     bpe.official_winner_name,
                     bpe.predicted_winner_correct,
                     bpe.evaluated_at
-                FROM bracket_prediction_matchups bpm
+                FROM latest_runs
+                JOIN bracket_prediction_matchups bpm
+                    ON bpm.tournament_game_id = latest_runs.tournament_game_id
+                   AND bpm.run_id = latest_runs.latest_run_id
                 JOIN bracket_prediction_runs bpr ON bpr.id = bpm.run_id
                 LEFT JOIN bracket_prediction_evaluations bpe
                     ON bpe.prediction_matchup_id = bpm.id
-                WHERE bpr.season = ?
-                  AND bpm.state_is_official = 0
-                  AND bpm.run_id = (
-                    SELECT MAX(inner_bpm.run_id)
-                    FROM bracket_prediction_matchups inner_bpm
-                    JOIN bracket_prediction_runs inner_bpr ON inner_bpr.id = inner_bpm.run_id
-                    WHERE inner_bpr.season = bpr.season
-                      AND inner_bpm.tournament_game_id = bpm.tournament_game_id
-                      AND inner_bpm.state_is_official = 0
-                  )
                 ORDER BY bpm.round_number, bpm.bracket_id
                 """,
                 (season,),
             ).fetchall()
+
+    def count_latest_pregame_predictions(self, season: int) -> int:
+        with self.session() as conn:
+            row = conn.execute(
+                """
+                WITH latest_runs AS (
+                    SELECT
+                        bpm.tournament_game_id,
+                        MAX(bpm.run_id) AS latest_run_id
+                    FROM bracket_prediction_matchups bpm
+                    JOIN bracket_prediction_runs bpr ON bpr.id = bpm.run_id
+                    WHERE bpr.season = ?
+                      AND bpm.state_is_official = 0
+                    GROUP BY bpm.tournament_game_id
+                )
+                SELECT COUNT(*) AS value
+                FROM latest_runs
+                """,
+                (season,),
+            ).fetchone()
+            return int(row["value"] if row is not None else 0)
 
     def upsert_bracket_prediction_evaluation(
         self,
@@ -1884,9 +1921,9 @@ class OfficialCBBStore:
                     (
                         tournament_id,
                         round_number,
-                        round_info.get("title") or f"Round {round_number}",
-                        round_info.get("subtitle"),
-                        round_info.get("label"),
+                        _decode_feed_text(round_info.get("title")) or f"Round {round_number}",
+                        _decode_feed_text(round_info.get("subtitle")),
+                        _decode_feed_text(round_info.get("label")),
                     ),
                 )
                 round_id = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
@@ -1917,8 +1954,8 @@ class OfficialCBBStore:
                         tournament_id,
                         region.get("sectionId"),
                         position,
-                        (region.get("title") or "").strip() or None,
-                        (region.get("abbreviation") or "").strip() or None,
+                        (_decode_feed_text(region.get("title")) or "").strip() or None,
+                        (_decode_feed_text(region.get("abbreviation")) or "").strip() or None,
                     ),
                 )
                 region_id = int(conn.execute("SELECT last_insert_rowid()").fetchone()[0])
@@ -1966,9 +2003,9 @@ class OfficialCBBStore:
                         contest.get("victorGamePosition"),
                         contest.get("victorBracketPositionId"),
                         (contest.get("broadcaster") or {}).get("id"),
-                        (contest.get("broadcaster") or {}).get("name"),
+                        _decode_feed_text((contest.get("broadcaster") or {}).get("name")),
                         (contest.get("location") or {}).get("id"),
-                        (contest.get("location") or {}).get("venue"),
+                        _decode_feed_text((contest.get("location") or {}).get("venue")),
                         json.dumps(contest.get("winnerOf", []), sort_keys=True),
                         source_document_id,
                     ),
@@ -1977,9 +2014,9 @@ class OfficialCBBStore:
                 for slot_number, team in enumerate(contest.get("teams", [])[:2], start=1):
                     ncaa_team_id = team.get("ncaaOrgId")
                     display_name = (
-                        team.get("nameShort")
-                        or team.get("nickname")
-                        or team.get("seoname")
+                        _decode_feed_text(team.get("nameShort"))
+                        or _decode_feed_text(team.get("nickname"))
+                        or _decode_feed_text(team.get("seoname"))
                     )
                     team_id = None
                     if ncaa_team_id is not None and display_name:
@@ -2005,9 +2042,9 @@ class OfficialCBBStore:
                             team_id,
                             str(ncaa_team_id) if ncaa_team_id is not None else None,
                             display_name,
-                            team.get("nameShort"),
-                            team.get("seoname"),
-                            team.get("nickname"),
+                            _decode_feed_text(team.get("nameShort")),
+                            _decode_feed_text(team.get("seoname")),
+                            _decode_feed_text(team.get("nickname")),
                             team.get("seed"),
                             team.get("color"),
                             team.get("wins"),
@@ -2049,12 +2086,15 @@ class OfficialCBBStore:
 
             for team_stats in teams:
                 ncaa_team_id = team_stats.get("team_id")
-                display_name = team_stats.get("market") or f"NCAA Team {ncaa_team_id}"
+                display_name = (
+                    _decode_feed_text(team_stats.get("market"))
+                    or f"NCAA Team {ncaa_team_id}"
+                )
                 team_id = self._upsert_team_conn(
                     conn,
                     display_name=display_name,
                     ncaa_team_id=str(ncaa_team_id),
-                    short_name=team_stats.get("market"),
+                    short_name=_decode_feed_text(team_stats.get("market")),
                 )
                 conn.execute(
                     """
@@ -2072,7 +2112,7 @@ class OfficialCBBStore:
                         source_document_id,
                         "ncaa_tournament_team_stats",
                         team_stats.get("seed"),
-                        team_stats.get("market"),
+                        _decode_feed_text(team_stats.get("market")),
                         team_stats.get("netranking"),
                         team_stats.get("awp"),
                         team_stats.get("sos"),
@@ -2081,6 +2121,80 @@ class OfficialCBBStore:
                 )
 
             return tournament_id
+
+    def _normalize_html_entities(self, conn: sqlite3.Connection) -> None:
+        self._normalize_text_columns_conn(
+            conn,
+            table="tournament_rounds",
+            id_column="id",
+            columns=("title", "subtitle", "label"),
+        )
+        self._normalize_text_columns_conn(
+            conn,
+            table="tournament_regions",
+            id_column="id",
+            columns=("title", "abbreviation"),
+        )
+        self._normalize_text_columns_conn(
+            conn,
+            table="tournament_games",
+            id_column="id",
+            columns=(
+                "gamestate_display",
+                "status_code_display",
+                "current_period",
+                "contest_clock",
+                "broadcaster_name",
+                "venue_name",
+            ),
+        )
+        self._normalize_text_columns_conn(
+            conn,
+            table="tournament_game_teams",
+            id_column="id",
+            columns=("display_name", "short_name", "seo_name", "nickname"),
+        )
+        self._normalize_text_columns_conn(
+            conn,
+            table="teams",
+            id_column="id",
+            columns=("display_name", "school_slug", "short_name", "conference"),
+        )
+        self._normalize_text_columns_conn(
+            conn,
+            table="team_stat_snapshots",
+            id_column="id",
+            columns=("market",),
+        )
+
+    def _normalize_text_columns_conn(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        table: str,
+        id_column: str,
+        columns: tuple[str, ...],
+    ) -> None:
+        where_clause = " OR ".join(f"{column} LIKE '%&%'" for column in columns)
+        rows = conn.execute(
+            f"SELECT {id_column}, {', '.join(columns)} FROM {table} WHERE {where_clause}"
+        ).fetchall()
+        for row in rows:
+            updates: dict[str, str] = {}
+            for column in columns:
+                value = row[column]
+                if not isinstance(value, str):
+                    continue
+                decoded = unescape(value)
+                if decoded != value:
+                    updates[column] = decoded
+            if not updates:
+                continue
+            assignments = ", ".join(f"{column} = ?" for column in updates)
+            conn.execute(
+                f"UPDATE {table} SET {assignments} WHERE {id_column} = ?",
+                (*updates.values(), row[id_column]),
+            )
 
     def fetch_snapshot(
         self,
@@ -2612,6 +2726,28 @@ class OfficialCBBStore:
             conn.execute("DROP TABLE source_registry_legacy")
         finally:
             conn.execute("PRAGMA foreign_keys = ON")
+
+    def _ensure_performance_indexes(self, conn: sqlite3.Connection) -> None:
+        conn.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS idx_bracket_prediction_runs_season_id
+                ON bracket_prediction_runs (season, id DESC);
+            CREATE INDEX IF NOT EXISTS idx_bracket_prediction_matchups_latest_lookup
+                ON bracket_prediction_matchups (
+                    tournament_game_id,
+                    state_is_official,
+                    run_id DESC
+                );
+            CREATE INDEX IF NOT EXISTS idx_derived_feature_snapshots_latest_lookup
+                ON derived_feature_snapshots (
+                    season,
+                    feature_set,
+                    entity_type,
+                    entity_id,
+                    as_of_date DESC
+                );
+            """
+        )
 
     def _repair_remaining_legacy_foreign_keys(self, conn: sqlite3.Connection) -> None:
         table_rows = conn.execute(

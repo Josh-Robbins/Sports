@@ -1,0 +1,136 @@
+name: official-cbb
+
+services:
+  official-cbb-api:
+    build:
+      context: .
+      args:
+        VITE_API_BASE_URL: /dashboard/api
+    init: true
+    environment:
+      OFFICIAL_CBB_APP_ENV: production
+      OFFICIAL_CBB_DB_PATH: /app/data/official_cbb.sqlite3
+      OFFICIAL_CBB_SNAPSHOTS_DIR: /app/data/snapshots
+      OFFICIAL_CBB_WATCH_SCHEDULER_ENABLED: "false"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      - official-cbb-data:/app/data
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=5).read()",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    networks:
+      - default
+      - edge
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=edge-covalentdesigns
+      - traefik.http.middlewares.official-cbb-dashboard-api-prefix.stripprefix.prefixes=/dashboard/api
+      - traefik.http.middlewares.official-cbb-public-deny.ipallowlist.sourcerange=127.0.0.1/32
+      - traefik.http.routers.official-cbb-web-dashboard.rule=Host(`ncaa.covalentdesigns.com`) && (Path(`/`) || Path(`/dashboard`) || PathPrefix(`/dashboard/`) || PathPrefix(`/static/dashboard-app`))
+      - traefik.http.routers.official-cbb-web-dashboard.entrypoints=web
+      - traefik.http.routers.official-cbb-web-dashboard.priority=100
+      - traefik.http.routers.official-cbb-web-dashboard.middlewares=redirect-to-https@file
+      - traefik.http.routers.official-cbb-web-dashboard.service=official-cbb
+      - traefik.http.routers.official-cbb-web-api-deny.rule=Host(`ncaa.covalentdesigns.com`) && PathPrefix(`/dashboard/api`)
+      - traefik.http.routers.official-cbb-web-api-deny.entrypoints=web
+      - traefik.http.routers.official-cbb-web-api-deny.priority=250
+      - traefik.http.routers.official-cbb-web-api-deny.middlewares=official-cbb-public-deny
+      - traefik.http.routers.official-cbb-web-api-deny.service=official-cbb
+      - traefik.http.routers.official-cbb-web-deny.rule=Host(`ncaa.covalentdesigns.com`)
+      - traefik.http.routers.official-cbb-web-deny.entrypoints=web
+      - traefik.http.routers.official-cbb-web-deny.priority=1
+      - traefik.http.routers.official-cbb-web-deny.middlewares=official-cbb-public-deny
+      - traefik.http.routers.official-cbb-web-deny.service=official-cbb
+      - traefik.http.routers.official-cbb-websecure-dashboard.rule=Host(`ncaa.covalentdesigns.com`) && (Path(`/`) || Path(`/dashboard`) || PathPrefix(`/dashboard/`) || PathPrefix(`/static/dashboard-app`))
+      - traefik.http.routers.official-cbb-websecure-dashboard.entrypoints=websecure
+      - traefik.http.routers.official-cbb-websecure-dashboard.priority=100
+      - traefik.http.routers.official-cbb-websecure-dashboard.middlewares=secure-headers@file
+      - traefik.http.routers.official-cbb-websecure-dashboard.tls=true
+      - traefik.http.routers.official-cbb-websecure-dashboard.tls.options=cloudflare-aop@file
+      - traefik.http.routers.official-cbb-websecure-dashboard.service=official-cbb
+      - traefik.http.routers.official-cbb-websecure-api-read.rule=Host(`ncaa.covalentdesigns.com`) && Method(`GET`) && (Path(`/dashboard/api/bracket`) || Path(`/dashboard/api/bracket/evaluation`) || Path(`/dashboard/api/model-activity`) || Path(`/dashboard/api/stream-health`) || Path(`/dashboard/api/client-state`) || Path(`/dashboard/api/watches`) || Path(`/dashboard/api/watch-runs`) || Path(`/dashboard/api/checkpoints`) || Path(`/dashboard/api/tournaments`))
+      - traefik.http.routers.official-cbb-websecure-api-read.entrypoints=websecure
+      - traefik.http.routers.official-cbb-websecure-api-read.priority=300
+      - traefik.http.routers.official-cbb-websecure-api-read.middlewares=official-cbb-dashboard-api-prefix,secure-headers@file
+      - traefik.http.routers.official-cbb-websecure-api-read.tls=true
+      - traefik.http.routers.official-cbb-websecure-api-read.tls.options=cloudflare-aop@file
+      - traefik.http.routers.official-cbb-websecure-api-read.service=official-cbb
+      - traefik.http.routers.official-cbb-websecure-api-write.rule=Host(`ncaa.covalentdesigns.com`) && Method(`POST`) && (Path(`/dashboard/api/bracket/run`) || Path(`/dashboard/api/stream/refresh`))
+      - traefik.http.routers.official-cbb-websecure-api-write.entrypoints=websecure
+      - traefik.http.routers.official-cbb-websecure-api-write.priority=300
+      - traefik.http.routers.official-cbb-websecure-api-write.middlewares=official-cbb-dashboard-api-prefix,secure-headers@file
+      - traefik.http.routers.official-cbb-websecure-api-write.tls=true
+      - traefik.http.routers.official-cbb-websecure-api-write.tls.options=cloudflare-aop@file
+      - traefik.http.routers.official-cbb-websecure-api-write.service=official-cbb
+      - traefik.http.routers.official-cbb-websecure-api-deny.rule=Host(`ncaa.covalentdesigns.com`) && PathPrefix(`/dashboard/api`)
+      - traefik.http.routers.official-cbb-websecure-api-deny.entrypoints=websecure
+      - traefik.http.routers.official-cbb-websecure-api-deny.priority=250
+      - traefik.http.routers.official-cbb-websecure-api-deny.middlewares=official-cbb-public-deny,secure-headers@file
+      - traefik.http.routers.official-cbb-websecure-api-deny.tls=true
+      - traefik.http.routers.official-cbb-websecure-api-deny.tls.options=cloudflare-aop@file
+      - traefik.http.routers.official-cbb-websecure-api-deny.service=official-cbb
+      - traefik.http.routers.official-cbb-websecure-deny.rule=Host(`ncaa.covalentdesigns.com`)
+      - traefik.http.routers.official-cbb-websecure-deny.entrypoints=websecure
+      - traefik.http.routers.official-cbb-websecure-deny.priority=1
+      - traefik.http.routers.official-cbb-websecure-deny.middlewares=official-cbb-public-deny,secure-headers@file
+      - traefik.http.routers.official-cbb-websecure-deny.tls=true
+      - traefik.http.routers.official-cbb-websecure-deny.tls.options=cloudflare-aop@file
+      - traefik.http.routers.official-cbb-websecure-deny.service=official-cbb
+      - traefik.http.services.official-cbb.loadbalancer.server.port=8000
+
+  official-cbb-watch-poller:
+    build: .
+    init: true
+    command: ["official-cbb-watch-poller"]
+    environment:
+      OFFICIAL_CBB_APP_ENV: production
+      OFFICIAL_CBB_DB_PATH: /app/data/official_cbb.sqlite3
+      OFFICIAL_CBB_SNAPSHOTS_DIR: /app/data/snapshots
+      OFFICIAL_CBB_WATCH_SCHEDULER_ENABLED: "true"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    volumes:
+      - official-cbb-data:/app/data
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    depends_on:
+      official-cbb-api:
+        condition: service_healthy
+
+volumes:
+  official-cbb-data:
+
+networks:
+  edge:
+    external: true
+    name: edge-covalentdesigns

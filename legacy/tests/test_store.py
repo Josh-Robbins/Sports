@@ -726,6 +726,45 @@ class OfficialCBBStoreTests(unittest.TestCase):
             self.assertEqual(store.list_tournament_game_teams(2026)[0]["display_name"], "Duke")
             self.assertEqual(store.list_team_stat_snapshots(2026)[0]["display_name"], "Duke")
 
+    def test_tournament_feed_titles_decode_html_entities(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "store.sqlite3"
+            store = OfficialCBBStore(db_path)
+            store.initialize()
+
+            payload = _bracket_payload(first_round_final=False)
+            payload["data"]["mmlContests"][0]["round"]["title"] = "Sweet 16&#174;"
+            payload["data"]["mmlTournament"]["rounds"][0]["title"] = "Sweet 16&#174;"
+
+            store.replace_tournament_bracket(
+                season=2026,
+                ncaa_season_year=2025,
+                payload=payload,
+                official_bracket_url="https://sdataprod.ncaa.com/",
+            )
+
+            self.assertEqual(store.list_tournament_games(2026)[0]["round_title"], "Sweet 16®")
+
+    def test_initialize_normalizes_existing_encoded_tournament_titles(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "store.sqlite3"
+            store = OfficialCBBStore(db_path)
+            store.initialize()
+            store.replace_tournament_bracket(
+                season=2026,
+                ncaa_season_year=2025,
+                payload=_bracket_payload(first_round_final=False),
+                official_bracket_url="https://sdataprod.ncaa.com/",
+            )
+
+            with store.session() as conn:
+                conn.execute(
+                    "UPDATE tournament_rounds SET title = 'Sweet 16&#174;' WHERE round_number = 2"
+                )
+
+            store.initialize()
+            self.assertEqual(store.list_tournament_games(2026)[0]["round_title"], "Sweet 16®")
+
     def test_source_watches_can_be_created_and_recorded(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             db_path = Path(tmp) / "store.sqlite3"
@@ -775,6 +814,7 @@ class OfficialCBBStoreTests(unittest.TestCase):
             pregame_bracket = pregame_service.build_bracket()
             self.assertIsNotNone(pregame_bracket)
             self.assertEqual(len(store.list_latest_pregame_predictions(2026)), 3)
+            self.assertEqual(store.count_latest_pregame_predictions(2026), 3)
             self.assertEqual(len(store.list_bracket_prediction_evaluations(2026)), 0)
 
             store.replace_tournament_bracket(

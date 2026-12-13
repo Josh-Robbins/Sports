@@ -265,6 +265,7 @@ function DashboardPage() {
   const search = Route.useSearch()
   const isPhone = useMediaQuery("(max-width: 48em)") ?? false
   const usesDrawerMenu = useMediaQuery("(max-width: 62em)") ?? false
+  const headerHeight = isPhone ? 74 : 82
   const [simulations, setSimulations] = useState(10000)
   const [useOptimalSimulations, setUseOptimalSimulations] = useState(true)
   const [autoRefresh, setAutoRefresh] = useState(true)
@@ -282,13 +283,12 @@ function DashboardPage() {
   const liveUpdateRevisionRef = useRef<string | null>(null)
   const previousDetailMatchupIdRef = useRef<string | null>(null)
   const queueTimeoutRef = useRef<number | null>(null)
-  const detailPopupRef = useRef<HTMLDivElement | null>(null)
+  const detailPopupPanelRef = useRef<HTMLDivElement | null>(null)
   const boardRevisionRef = useRef<string | null | undefined>(undefined)
   const backendRevisionRef = useRef<string | null | undefined>(undefined)
   const frontendRevisionRef = useRef<string | null | undefined>(undefined)
   const reloadTriggeredRef = useRef(false)
   const queryMode: "auto" | "manual" = useOptimalSimulations ? "auto" : "manual"
-  const headerHeight = isPhone ? 74 : 82
   const mobileMenuActive = usesDrawerMenu && search.view === "menu"
   const bracketStorageKey = dashboardCacheKey("bracket", queryMode, simulations)
   const evaluationStorageKey = dashboardCacheKey("evaluation", queryMode, simulations)
@@ -652,23 +652,39 @@ function DashboardPage() {
       return
     }
 
-    if (
-      typeof window === "undefined"
-      || !detailPopupRef.current
-      || !detailMatchup
-      || previousDetailMatchupIdRef.current === detailMatchupId
-    ) {
+    previousDetailMatchupIdRef.current = detailMatchupId
+  }, [detailMatchupId])
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof document === "undefined" || !detailMatchup) {
       return
     }
 
-    previousDetailMatchupIdRef.current = detailMatchupId
-    window.requestAnimationFrame(() => {
-      detailPopupRef.current?.scrollIntoView({
-        behavior: "smooth",
-        block: "start"
-      })
+    const { body, documentElement } = document
+    const previousBodyOverflow = body.style.overflow
+    const previousBodyPaddingRight = body.style.paddingRight
+    const previousHtmlOverflow = documentElement.style.overflow
+    const scrollbarWidth = window.innerWidth - documentElement.clientWidth
+
+    body.style.overflow = "hidden"
+    documentElement.style.overflow = "hidden"
+    if (scrollbarWidth > 0) {
+      body.style.paddingRight = `${scrollbarWidth}px`
+    }
+
+    return () => {
+      body.style.overflow = previousBodyOverflow
+      body.style.paddingRight = previousBodyPaddingRight
+      documentElement.style.overflow = previousHtmlOverflow
+    }
+  }, [detailMatchup])
+
+  useEffect(() => {
+    detailPopupPanelRef.current?.scrollTo({
+      top: 0,
+      behavior: "auto"
     })
-  }, [detailMatchup, detailMatchupId])
+  }, [detailMatchupId])
 
   const summarySeason = operationsQuery.data?.tournaments[0]
   const latestRun = operationsQuery.data?.watchRuns[0]
@@ -991,7 +1007,7 @@ function DashboardPage() {
     closeDrawerIfNeeded()
   }
 
-  function handleMatchupInspect(matchup: Matchup) {
+  function handleMatchupInspect(matchup: Matchup, _anchorElement?: HTMLElement | null) {
     setActiveRound(matchup.round_label)
     setSelectedId(matchup.id)
     setDetailMatchupId(matchup.id)
@@ -1162,9 +1178,6 @@ function DashboardPage() {
                   </Text>
                 </>
               )}
-              <Button component="a" href="/docs" variant="default">
-                Open API docs
-              </Button>
             </Stack>
           </Paper>
         )}
@@ -1207,11 +1220,6 @@ function DashboardPage() {
               <Badge variant="light" radius="xl" className={`status-badge status-badge--${streamTone}`}>
                 {streamQuery.data ? `Stream ${streamQuery.data.status.toUpperCase()}` : "Loading stream"}
               </Badge>
-              {!usesDrawerMenu && (
-                <Button component="a" href="/docs" variant="default">
-                  API docs
-                </Button>
-              )}
             </Group>
           </Group>
         </Container>
@@ -1319,7 +1327,7 @@ function DashboardPage() {
                               <UnstyledButton
                                 key={matchup.id}
                                 className="hero-live-strip__item"
-                                onClick={() => handleMatchupInspect(matchup)}
+                                onClick={(event) => handleMatchupInspect(matchup, event.currentTarget)}
                                 aria-label={`Inspect live game ${matchupLabel(matchup)}`}
                               >
                                 <div className="hero-live-strip__body">
@@ -1520,13 +1528,16 @@ function DashboardPage() {
                       onClick={handleDetailClose}
                     />
                     <div
-                      ref={detailPopupRef}
                       className="detail-popup"
                       role="dialog"
                       aria-modal="true"
                       aria-label={`Matchup details for ${matchupLabel(detailMatchup)}`}
                     >
-                      <div className="detail-popup__panel" onClick={(event) => event.stopPropagation()}>
+                      <div
+                        ref={detailPopupPanelRef}
+                        className="detail-popup__panel"
+                        onClick={(event) => event.stopPropagation()}
+                      >
                       <div className="detail-sheet__head detail-sheet__head--popup">
                         <div>
                           <Text className="section-kicker">Selected matchup</Text>

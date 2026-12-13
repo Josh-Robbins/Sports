@@ -1,4 +1,5 @@
 import { Badge, Divider, Group, Paper, SimpleGrid, Stack, Tabs, Text, Title, UnstyledButton } from "@mantine/core"
+import { useLayoutEffect, useMemo, useRef, useState } from "react"
 
 import { getModelVerdict } from "../lib/matchup-helpers"
 import type {
@@ -48,25 +49,165 @@ function connectionTone(from: Matchup, to: Matchup): "continue" | "ended" {
   return participants.has(from.predicted_winner.name) ? "continue" : "ended"
 }
 
+type ConnectorPath = {
+  id: string
+  d: string
+  tone: "continue" | "ended"
+}
+
+function cardCenterY(rect: DOMRect, containerRect: DOMRect): number {
+  return (rect.top - containerRect.top) + (rect.height / 2)
+}
+
+function connectorPath(
+  fromRect: DOMRect,
+  toRect: DOMRect,
+  containerRect: DOMRect,
+  tone: "continue" | "ended",
+  id: string,
+  direction: "forward" | "backward"
+): ConnectorPath {
+  const startX = direction === "forward"
+    ? (fromRect.right - containerRect.left)
+    : (fromRect.left - containerRect.left)
+  const endX = direction === "forward"
+    ? (toRect.left - containerRect.left)
+    : (toRect.right - containerRect.left)
+  const startY = cardCenterY(fromRect, containerRect)
+  const endY = cardCenterY(toRect, containerRect)
+  const sameColumn = Math.abs(fromRect.left - toRect.left) < 2 && Math.abs(fromRect.right - toRect.right) < 2
+  if (sameColumn) {
+    const laneEdgeX = fromRect.left - containerRect.left
+    const sharedX = laneEdgeX - 22
+
+    return {
+      id,
+      d: `M ${laneEdgeX} ${startY} H ${sharedX} V ${endY} H ${laneEdgeX}`,
+      tone
+    }
+  }
+  const midpointX = startX + ((endX - startX) / 2)
+
+  return {
+    id,
+    d: `M ${startX} ${startY} H ${midpointX} V ${endY} H ${endX}`,
+    tone
+  }
+}
+
+function useContextConnectors(
+  previousConnections: Array<{ matchup: Matchup, tone: "continue" | "ended" }>,
+  nextConnections: Array<{ matchup: Matchup, tone: "continue" | "ended" }>
+) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const [paths, setPaths] = useState<ConnectorPath[]>([])
+
+  useLayoutEffect(() => {
+    const container = containerRef.current
+    if (!container || (previousConnections.length === 0 && nextConnections.length === 0)) {
+      setPaths([])
+      return
+    }
+
+    const update = () => {
+      const containerRect = container.getBoundingClientRect()
+      const focus = container.querySelector<HTMLElement>("[data-context-node='focus']")
+      if (!focus) {
+        setPaths([])
+        return
+      }
+
+      const focusRect = focus.getBoundingClientRect()
+      const nextPaths: ConnectorPath[] = []
+
+      previousConnections.forEach((item, index) => {
+        const previousNode = container.querySelector<HTMLElement>(`[data-context-node='previous-${index}']`)
+        if (!previousNode) {
+          return
+        }
+        nextPaths.push(
+          connectorPath(
+            previousNode.getBoundingClientRect(),
+            focusRect,
+            containerRect,
+            item.tone,
+            `${item.matchup.id}-previous-${index}`,
+            "forward"
+          )
+        )
+      })
+
+      let priorNextRect = focusRect
+      nextConnections.forEach((item, index) => {
+        const nextNode = container.querySelector<HTMLElement>(`[data-context-node='next-${index}']`)
+        if (!nextNode) {
+          return
+        }
+        const nextRect = nextNode.getBoundingClientRect()
+        nextPaths.push(
+          connectorPath(
+            priorNextRect,
+            nextRect,
+            containerRect,
+            item.tone,
+            `${item.matchup.id}-next-${index}`,
+            "forward"
+          )
+        )
+        priorNextRect = nextRect
+      })
+
+      setPaths(nextPaths)
+    }
+
+    const rafId = window.requestAnimationFrame(update)
+    const observedNodes = Array.from(
+      container.querySelectorAll<HTMLElement>("[data-context-node]")
+    )
+    const observer = typeof ResizeObserver === "undefined"
+      ? null
+      : new ResizeObserver(update)
+
+    observer?.observe(container)
+    observedNodes.forEach((node) => observer?.observe(node))
+    window.addEventListener("resize", update)
+
+    return () => {
+      window.cancelAnimationFrame(rafId)
+      observer?.disconnect()
+      window.removeEventListener("resize", update)
+    }
+  }, [nextConnections, previousConnections])
+
+  return { containerRef, paths }
+}
+
 function ContextTile({
   matchup,
   highlight,
-  onSelect
+  onSelect,
+  connectorNode
 }: {
   matchup: Matchup
   highlight?: boolean
-  onSelect?: (matchup: Matchup) => void
+  onSelect?: (matchup: Matchup, anchorElement?: HTMLElement | null) => void
+  connectorNode?: string
 }) {
   const verdict = getModelVerdict(matchup)
 
   return (
     <UnstyledButton
       className={`matchup-context__tile-hitbox${onSelect ? " is-interactive" : ""}`}
-      onClick={onSelect ? () => onSelect(matchup) : undefined}
+      onClick={onSelect ? (event) => onSelect(matchup, event.currentTarget) : undefined}
       disabled={!onSelect}
       aria-label={onSelect ? `Inspect ${matchup.team_a.name} versus ${matchup.team_b.name}` : undefined}
     >
-      <Paper className={`matchup-context__tile${highlight ? " is-highlighted" : ""}`} radius="lg" p="md">
+      <Paper
+        className={`matchup-context__tile${highlight ? " is-highlighted" : ""}`}
+        radius="lg"
+        p="md"
+        data-context-node={connectorNode}
+      >
         <Group justify="space-between" gap="xs" wrap="nowrap">
           <Text className="matchup-context__tile-kicker">{matchup.round_label}</Text>
           {verdict.status !== "pending" && (
@@ -103,7 +244,7 @@ export function DetailPanel({
 }: {
   selected: Matchup | null
   connections: MatchupConnections
-  onSelectRelatedMatchup: (matchup: Matchup) => void
+  onSelectRelatedMatchup: (matchup: Matchup, anchorElement?: HTMLElement | null) => void
   stream?: StreamHealth
   streamLoading: boolean
   latestPulseAt?: string | null
@@ -133,25 +274,35 @@ export function DetailPanel({
     : selected?.state.status === "final" && selected.state.is_official
       ? "Final result"
       : "Board status"
-  const previousConnections = selected
-    ? connections.previous.map((matchup) => ({
-      matchup,
-      tone: connectionTone(matchup, selected)
-    }))
-    : []
-  const nextConnections = selected
-    ? connections.next.map((matchup, index) => ({
-      matchup,
-      tone: index === 0
-        ? connectionTone(selected, matchup)
-        : connectionTone(connections.next[index - 1], matchup)
-    }))
-    : []
-  const contextClassName = [
-    "matchup-context",
-    previousConnections.length > 0 ? "matchup-context--has-previous" : "",
-    nextConnections.length > 0 ? "matchup-context--has-next" : ""
-  ].filter(Boolean).join(" ")
+  const previousConnections = useMemo(
+    () => selected
+      ? connections.previous.map((matchup) => ({
+        matchup,
+        tone: connectionTone(matchup, selected)
+      }))
+      : [],
+    [connections.previous, selected]
+  )
+  const nextConnections = useMemo(
+    () => selected
+      ? connections.next.map((matchup, index) => ({
+        matchup,
+        tone: index === 0
+          ? connectionTone(selected, matchup)
+          : connectionTone(connections.next[index - 1], matchup)
+      }))
+      : [],
+    [connections.next, selected]
+  )
+  const contextClassName = useMemo(
+    () => [
+      "matchup-context",
+      previousConnections.length > 0 ? "matchup-context--has-previous" : "",
+      nextConnections.length > 0 ? "matchup-context--has-next" : ""
+    ].filter(Boolean).join(" "),
+    [nextConnections.length, previousConnections.length]
+  )
+  const { containerRef, paths } = useContextConnectors(previousConnections, nextConnections)
 
   return (
     <div className="detail-overlay">
@@ -184,59 +335,58 @@ export function DetailPanel({
         </Text>
 
         {selected && (previousConnections.length > 0 || nextConnections.length > 0) && (
-          <div className={contextClassName}>
+          <div ref={containerRef} className={contextClassName}>
+            {paths.length > 0 && (
+              <svg className="matchup-context__connectors" aria-hidden="true">
+                {paths.map((path) => (
+                  <path
+                    key={path.id}
+                    d={path.d}
+                    className={`matchup-context__connector matchup-context__connector--${path.tone}`}
+                  />
+                ))}
+              </svg>
+            )}
             {previousConnections.length > 0 && (
-              <>
-                <div className="matchup-context__lane matchup-context__lane--previous">
-                  <Text className="mini-panel__label">Previous two feeders</Text>
-                  <div className="matchup-context__stack matchup-context__stack--previous">
-                    {previousConnections.map((item, index) => (
-                      <ContextTile
-                        key={`${item.matchup.id}-previous-${index}`}
-                        matchup={item.matchup}
-                        onSelect={onSelectRelatedMatchup}
-                      />
-                    ))}
-                  </div>
+              <div className="matchup-context__lane matchup-context__lane--previous">
+                <Text className="mini-panel__label">Previous two feeders</Text>
+                <div className="matchup-context__stack matchup-context__stack--previous">
+                  {previousConnections.map((item, index) => (
+                    <ContextTile
+                      key={`${item.matchup.id}-previous-${index}`}
+                      matchup={item.matchup}
+                      onSelect={onSelectRelatedMatchup}
+                      connectorNode={`previous-${index}`}
+                    />
+                  ))}
                 </div>
-                <div className="matchup-context__branch matchup-context__branch--previous" aria-hidden="true">
-                  <span className={`matchup-context__line matchup-context__line--previous-top matchup-context__line--${previousConnections[0]?.tone ?? "ended"}`} />
-                  <span className={`matchup-context__line matchup-context__line--previous-bottom matchup-context__line--${previousConnections[1]?.tone ?? "ended"}`} />
-                  <span className="matchup-context__line matchup-context__line--previous-spine matchup-context__line--continue" />
-                  <span className="matchup-context__line matchup-context__line--previous-trunk matchup-context__line--continue" />
-                </div>
-              </>
+              </div>
             )}
 
             <div className="matchup-context__focus">
               <Text className="mini-panel__label">Current game</Text>
-              <ContextTile matchup={selected} highlight onSelect={onSelectRelatedMatchup} />
+              <ContextTile
+                matchup={selected}
+                highlight
+                onSelect={onSelectRelatedMatchup}
+                connectorNode="focus"
+              />
             </div>
 
             {nextConnections.length > 0 && (
-              <>
-                <div className="matchup-context__branch matchup-context__branch--next" aria-hidden="true">
-                  <span className={`matchup-context__line matchup-context__line--next-primary matchup-context__line--${nextConnections[0]?.tone ?? "ended"}`} />
-                  {nextConnections[1] && (
-                    <>
-                      <span className={`matchup-context__line matchup-context__line--next-secondary matchup-context__line--${nextConnections[1].tone}`} />
-                      <span className={`matchup-context__line matchup-context__line--next-spine matchup-context__line--${nextConnections[1].tone}`} />
-                    </>
-                  )}
+              <div className="matchup-context__lane matchup-context__lane--next">
+                <Text className="mini-panel__label">Next two linked games</Text>
+                <div className="matchup-context__stack matchup-context__stack--next">
+                  {nextConnections.map((item, index) => (
+                    <ContextTile
+                      key={`${item.matchup.id}-next-${index}`}
+                      matchup={item.matchup}
+                      onSelect={onSelectRelatedMatchup}
+                      connectorNode={`next-${index}`}
+                    />
+                  ))}
                 </div>
-                <div className="matchup-context__lane matchup-context__lane--next">
-                  <Text className="mini-panel__label">Next two linked games</Text>
-                  <div className="matchup-context__stack matchup-context__stack--next">
-                    {nextConnections.map((item, index) => (
-                      <ContextTile
-                        key={`${item.matchup.id}-next-${index}`}
-                        matchup={item.matchup}
-                        onSelect={onSelectRelatedMatchup}
-                      />
-                    ))}
-                  </div>
-                </div>
-              </>
+              </div>
             )}
           </div>
         )}

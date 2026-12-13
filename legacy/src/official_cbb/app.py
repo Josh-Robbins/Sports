@@ -4,11 +4,12 @@ import asyncio
 import hashlib
 import json
 import threading
+import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Callable
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
@@ -72,6 +73,8 @@ from .store import OfficialCBBStore
 from .tournament import TournamentService
 from .watching import SourceWatchService
 
+REVISION_CACHE_TTL_SECONDS = 2.0
+
 
 def get_store(request: Request) -> OfficialCBBStore:
     return request.app.state.store
@@ -133,6 +136,24 @@ def _frontend_revision(static_dir: Path) -> str | None:
     if fallback_dashboard.is_file():
         files.append(fallback_dashboard)
     return _revision_from_files(files)
+
+
+def _cached_revision(
+    app: FastAPI,
+    cache_key: str,
+    resolver: Callable[[], str | None],
+) -> str | None:
+    now = time.monotonic()
+    cached = app.state.revision_cache.get(cache_key)
+    if cached is not None and (now - cached["checked_at"]) < REVISION_CACHE_TTL_SECONDS:
+        return cached["value"]
+
+    value = resolver()
+    app.state.revision_cache[cache_key] = {
+        "checked_at": now,
+        "value": value,
+    }
+    return value
 
 
 def _live_update_state(
@@ -213,6 +234,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
         app.state.http_client = http_client
         refresh_lock = threading.Lock()
         app.state.refresh_lock = refresh_lock
+        app.state.revision_cache = {}
         app.state.backend_loaded_revision = _backend_source_revision()
         scheduler = None
         
@@ -372,14 +394,23 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
     ) -> ClientStateResponse:
         board_state = store.get_board_state_snapshot(season)
         backend_loaded_revision = request.app.state.backend_loaded_revision
-        backend_source_revision = _backend_source_revision()
+        backend_source_revision = _cached_revision(
+            request.app,
+            "backend_source_revision",
+            _backend_source_revision,
+        )
+        frontend_revision = _cached_revision(
+            request.app,
+            "frontend_revision",
+            lambda: _frontend_revision(static_dir),
+        )
         return ClientStateResponse(
             checked_at=datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
             season=board_state["season"] if board_state is not None else None,
             board_revision=board_state["board_revision"] if board_state is not None else None,
             backend_loaded_revision=backend_loaded_revision,
             backend_source_revision=backend_source_revision,
-            frontend_revision=_frontend_revision(static_dir),
+            frontend_revision=frontend_revision,
             restart_required=backend_loaded_revision != backend_source_revision,
         )
 
@@ -851,7 +882,7 @@ def create_app(settings: AppSettings | None = None) -> FastAPI:
             ModelActivityRunResponse(**dict(row))
             for row in store.list_bracket_prediction_runs(resolved_season, limit=limit)
         ]
-        current_prediction_count = len(store.list_latest_pregame_predictions(resolved_season))
+        current_prediction_count = store.count_latest_pregame_predictions(resolved_season)
         latest_monitor_row = next(
             iter(
                 store.list_latest_derived_feature_snapshots(

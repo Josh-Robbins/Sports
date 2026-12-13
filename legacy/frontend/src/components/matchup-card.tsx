@@ -84,7 +84,7 @@ export function MatchupCard({
 }: {
   matchup: Matchup
   selected: boolean
-  onSelect: (matchup: Matchup) => void
+  onSelect: (matchup: Matchup, anchorElement?: HTMLElement | null) => void
   compact?: boolean
   layout?: MatchupLayout
 }) {
@@ -149,7 +149,7 @@ export function MatchupCard({
   return (
     <UnstyledButton
       className="matchup-card-hitbox"
-      onClick={() => onSelect(matchup)}
+      onClick={(event) => onSelect(matchup, event.currentTarget)}
       aria-pressed={selected}
       aria-label={`Inspect ${matchup.team_a.name} versus ${matchup.team_b.name}`}
     >
