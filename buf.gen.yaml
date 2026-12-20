@@ -1,0 +1,13 @@
+version: v2
+plugins:
+  - local: protoc-gen-go
+    out: gen/go
+    opt: paths=source_relative
+  - local: protoc-gen-connect-go
+    out: gen/go
+    opt: paths=source_relative
+  - local:
+      - node
+      - frontend/node_modules/@bufbuild/protoc-gen-es/bin/protoc-gen-es
+    out: frontend/src/gen
+    opt: target=ts

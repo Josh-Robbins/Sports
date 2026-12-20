@@ -1,0 +1,16 @@
+.git
+.gitignore
+data
+legacy
+tmp-*
+frontend/node_modules
+frontend/dist
+frontend/test-results
+frontend/playwright-report
+worker/.venv
+worker/data
+**/__pycache__
+**/*.pyc
+**/*.db
+.env
+.env.*
