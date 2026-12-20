@@ -1,0 +1,105 @@
+syntax = "proto3";
+
+package live.v1;
+
+import "live/v1/domain.proto";
+
+option go_package = "github.com/covalentdesigns/ncaa-live/gen/go/live/v1;livev1";
+
+message GetBoardRequest {
+  int32 season = 1;
+}
+
+message GetBoardResponse {
+  Board board = 1;
+}
+
+message GetGameRequest {
+  int32 season = 1;
+  int32 bracket_id = 2;
+}
+
+message GetGameResponse {
+  Game game = 1;
+  repeated Game earlier = 2;
+  repeated Game later = 3;
+}
+
+message GetNewsRequest {
+  int32 season = 1;
+  int32 limit = 2;
+}
+
+message GetNewsResponse {
+  int32 season = 1;
+  repeated NewsItem items = 2;
+  string last_updated = 3;
+}
+
+message GetModelSummaryRequest {
+  int32 season = 1;
+}
+
+message GetModelSummaryResponse {
+  ModelSummary summary = 1;
+}
+
+message GetOpsStateRequest {}
+
+message GetOpsStateResponse {
+  OpsState state = 1;
+}
+
+message TriggerIngestRequest {
+  bool full = 1;
+}
+
+message TriggerModelRequest {
+  bool full = 1;
+}
+
+message JobResponse {
+  JobView job = 1;
+}
+
+message GetSessionRequest {}
+
+message GetSessionResponse {
+  Session session = 1;
+}
+
+message LoginRequest {
+  string password = 1;
+}
+
+message LoginResponse {
+  Session session = 1;
+}
+
+message LogoutRequest {}
+
+message LogoutResponse {
+  bool ok = 1;
+}
+
+// BoardService is the public read surface.
+service BoardService {
+  rpc GetBoard(GetBoardRequest) returns (GetBoardResponse);
+  rpc GetGame(GetGameRequest) returns (GetGameResponse);
+  rpc GetModelSummary(GetModelSummaryRequest) returns (GetModelSummaryResponse);
+  rpc GetNews(GetNewsRequest) returns (GetNewsResponse);
+}
+
+// OpsService is the operator surface. Anonymous callers may read state.
+service OpsService {
+  rpc GetOpsState(GetOpsStateRequest) returns (GetOpsStateResponse);
+  rpc TriggerIngest(TriggerIngestRequest) returns (JobResponse);
+  rpc TriggerModel(TriggerModelRequest) returns (JobResponse);
+}
+
+// AuthService owns the operator session.
+service AuthService {
+  rpc GetSession(GetSessionRequest) returns (GetSessionResponse);
+  rpc Login(LoginRequest) returns (LoginResponse);
+  rpc Logout(LogoutRequest) returns (LogoutResponse);
+}

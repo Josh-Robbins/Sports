@@ -1,0 +1,37 @@
+syntax = "proto3";
+
+package live.v1;
+
+option go_package = "github.com/covalentdesigns/ncaa-live/gen/go/live/v1;livev1";
+
+message OpenStreamRequest {
+  string origin_client_id = 1;
+}
+
+message OpenStreamResponse {
+  string stream_id = 1;
+  int64 from_revision = 2;
+  int32 heartbeat_seconds = 3;
+}
+
+message SubscriptionScope {
+  string resource_type = 1;
+  string resource_id = 2;
+}
+
+message UpdateSubscriptionsRequest {
+  string stream_id = 1;
+  repeated SubscriptionScope add = 2;
+  repeated SubscriptionScope remove = 3;
+}
+
+message UpdateSubscriptionsResponse {
+  repeated SubscriptionScope active = 1;
+  int64 revision = 2;
+}
+
+// ControlService owns the physical stream registration and the logical scopes.
+service ControlService {
+  rpc OpenStream(OpenStreamRequest) returns (OpenStreamResponse);
+  rpc UpdateSubscriptions(UpdateSubscriptionsRequest) returns (UpdateSubscriptionsResponse);
+}

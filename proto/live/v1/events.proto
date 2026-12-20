@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package live.v1;
+
+option go_package = "github.com/covalentdesigns/ncaa-live/gen/go/live/v1;livev1";
+
+enum EventKind {
+  EVENT_KIND_UNSPECIFIED = 0;
+  EVENT_KIND_PATCH = 1;
+  EVENT_KIND_SNAPSHOT = 2;
+  EVENT_KIND_INVALIDATION = 3;
+  EVENT_KIND_NOTIFICATION = 4;
+}
+
+// EventEnvelope is the shared frame for SSE and internal publication.
+message EventEnvelope {
+  string event_id = 1;
+  EventKind event_type = 2;
+  string resource_type = 3;
+  string resource_id = 4;
+  int64 revision = 5;
+  string command_id = 6;
+  string origin_client_id = 7;
+  string timestamp = 8;
+  string payload_json = 9;
+}

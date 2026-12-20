@@ -1,0 +1,204 @@
+syntax = "proto3";
+
+package live.v1;
+
+option go_package = "github.com/covalentdesigns/ncaa-live/gen/go/live/v1;livev1";
+
+// Team is a school identity, not a season-scoped record.
+message Team {
+  int64 id = 1;
+  string name = 2;
+  string short_name = 3;
+  string conference = 4;
+}
+
+// GameTeam is one slot in a game. Seed and score belong to the game.
+message GameTeam {
+  int64 team_id = 1;
+  string name = 2;
+  int32 seed = 3;
+  int32 score = 4;
+  bool is_winner = 5;
+}
+
+// Game is one bracket slot with its projection.
+message Game {
+  int32 bracket_id = 1;
+  int32 round_number = 2;
+  string round_label = 3;
+  string region = 4;
+  string status = 5;
+  string state_label = 6;
+  bool state_is_official = 7;
+  string starts_at = 8;
+  string venue = 9;
+  GameTeam team_a = 10;
+  GameTeam team_b = 11;
+  int64 predicted_winner_team_id = 12;
+  double win_probability = 13;
+  repeated string factors = 14;
+  string summary = 15;
+  int64 revision = 16;
+  bool has_prediction = 17;
+  int64 official_winner_team_id = 18;
+  int32 next_bracket_id = 19;
+  int32 slot_in_next = 20;
+}
+
+message Round {
+  string slug = 1;
+  string label = 2;
+  repeated Game games = 3;
+}
+
+message Region {
+  string name = 1;
+  repeated Round rounds = 2;
+}
+
+message BoardMetrics {
+  int32 evaluated_games = 1;
+  int32 correct_picks = 2;
+  double accuracy = 3;
+  double brier = 4;
+  double log_loss = 5;
+  string model_version = 6;
+  string last_run_at = 7;
+}
+
+// Board is the whole synchronized read model.
+// TeamRating is the model strength used to price any matchup, not just the
+// one the model projected. It uses the same constants as the worker.
+message TeamRating {
+  int64 team_id = 1;
+  string name = 2;
+  double strength = 3;
+}
+
+message Board {
+  int32 season = 1;
+  string title = 2;
+  string updated_at = 3;
+  int64 revision = 4;
+  repeated Region regions = 5;
+  repeated Round finals = 6;
+  BoardMetrics metrics = 7;
+  int32 game_count = 8;
+  int32 live_count = 9;
+  int32 final_count = 10;
+  repeated TeamRating ratings = 11;
+}
+
+// NewsItem is one headline with a transparent headline-tone score.
+message NewsItem {
+  string id = 1;
+  string headline = 2;
+  string summary = 3;
+  string url = 4;
+  string source = 5;
+  string published_at = 6;
+  repeated string teams = 7;
+  double sentiment = 8;
+  string sentiment_label = 9;
+}
+
+message ModelRoundMetric {
+  int32 round_number = 1;
+  string label = 2;
+  int32 games = 3;
+  int32 correct = 4;
+  double accuracy = 5;
+  double brier = 6;
+  double log_loss = 7;
+}
+
+message CalibrationBucket {
+  string label = 1;
+  int32 games = 2;
+  double predicted = 3;
+  double observed = 4;
+}
+
+message ModelRunSummary {
+  int64 id = 1;
+  string started_at = 2;
+  string finished_at = 3;
+  string outcome = 4;
+  string model_version = 5;
+  int32 predictions = 6;
+}
+
+message ModelSummary {
+  int32 season = 1;
+  int32 evaluated_games = 2;
+  int32 correct_picks = 3;
+  double accuracy = 4;
+  double brier = 5;
+  double log_loss = 6;
+  double baseline_brier = 7;
+  string model_version = 8;
+  string last_run_at = 9;
+  repeated ModelRoundMetric rounds = 10;
+  repeated CalibrationBucket calibration = 11;
+  repeated ModelRunSummary recent_runs = 12;
+}
+
+message JobView {
+  int64 id = 1;
+  string kind = 2;
+  string status = 3;
+  int32 attempts = 4;
+  string run_after = 5;
+  string started_at = 6;
+  string finished_at = 7;
+  string error = 8;
+  string created_at = 9;
+}
+
+message RunView {
+  int64 id = 1;
+  string kind = 2;
+  string source = 3;
+  string outcome = 4;
+  string started_at = 5;
+  string finished_at = 6;
+  string detail = 7;
+}
+
+message SnapshotView {
+  int64 id = 1;
+  string source = 2;
+  string url = 3;
+  string checksum = 4;
+  string fetched_at = 5;
+  int64 bytes = 6;
+  bool changed = 7;
+}
+
+message SourceSchedule {
+  string source = 1;
+  string next_check_at = 2;
+  string last_checked_at = 3;
+  string last_outcome = 4;
+  int32 interval_seconds = 5;
+  string reason = 6;
+}
+
+message OpsState {
+  int32 season = 1;
+  bool worker_online = 2;
+  string worker_id = 3;
+  string next_check_at = 4;
+  repeated JobView jobs = 5;
+  repeated RunView runs = 6;
+  repeated SnapshotView snapshots = 7;
+  repeated SourceSchedule sources = 8;
+  bool operator = 9;
+  string server_time = 10;
+}
+
+message Session {
+  bool operator = 1;
+  string expires_at = 2;
+  string name = 3;
+}
