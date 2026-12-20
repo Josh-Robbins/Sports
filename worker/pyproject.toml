@@ -1,0 +1,38 @@
+[project]
+name = "live-worker"
+version = "0.1.0"
+description = "Source ingestion and bracket model worker for the Live Sports Board."
+requires-python = ">=3.13"
+dependencies = [
+  "httpx>=0.28",
+  "psycopg[binary]>=3.2",
+  "pydantic>=2.9",
+  "pydantic-settings>=2.5",
+  "selectolax>=0.3",
+  "structlog>=24.4",
+  "vadersentiment>=3.3.2",
+]
+
+[dependency-groups]
+dev = [
+  "pytest>=8.3",
+  "ruff>=0.11",
+]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
