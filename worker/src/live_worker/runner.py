@@ -27,6 +27,9 @@ from .sources import (
 
 log = structlog.get_logger()
 
+# The automatic and operator-triggered sources. "all" runs each of these.
+INGEST_SOURCES = ("ncaa-bracket", "ncaa-stats", "espn-news")
+
 
 class Runner:
     def __init__(self, settings: Settings, db: Database | None = None) -> None:
@@ -75,6 +78,7 @@ class Runner:
 
     def run_model(self, job_id: int, payload: dict[str, Any]) -> None:
         season = int(payload.get("season") or self.settings.season)
+        # The model keeps no cache, so every run projects every game.
         rows = self.db.load_games(season)
         if not rows:
             raise SourceError(f"no games for season {season}; run an ingest first")
@@ -103,15 +107,33 @@ class Runner:
     def run_ingest(self, job_id: int, payload: dict[str, Any]) -> None:
         source = str(payload.get("source") or "ncaa-bracket")
         season = int(payload.get("season") or self.settings.season)
-        started = timestamp()
+        full = bool(payload.get("full") or False)
 
+        if source == "all":
+            # Run every source. One failure does not stop the others; the job
+            # fails at the end so a retry covers the failed source.
+            first_error: Exception | None = None
+            for name in INGEST_SOURCES:
+                try:
+                    self._run_source(name, season, job_id, full)
+                except Exception as error:  # noqa: BLE001 - keep through the list
+                    if first_error is None:
+                        first_error = error
+            if first_error is not None:
+                raise first_error
+            return
+
+        self._run_source(source, season, job_id, full)
+
+    def _run_source(self, source: str, season: int, job_id: int, full: bool) -> None:
+        started = timestamp()
         try:
             if source == "ncaa-stats":
-                output = self._ingest_stats(season, job_id, started)
+                output = self._ingest_stats(season, job_id, started, full=full)
             elif source == "ncaa-bracket":
-                output = self._ingest_bracket(season, job_id, started)
+                output = self._ingest_bracket(season, job_id, started, full=full)
             elif source == "espn-news":
-                output = self._ingest_news(season, job_id, started)
+                output = self._ingest_news(season, job_id, started, full=full)
             else:
                 raise SourceError(f"unknown source {source}")
         except Exception as error:
@@ -145,17 +167,22 @@ class Runner:
         )
         self.db.mark_source_checked(source, "updated")
 
-    def _ingest_stats(self, season: int, job_id: int, started: str) -> dict[str, Any] | None:
+    def _ingest_stats(
+        self, season: int, job_id: int, started: str, *, full: bool = False
+    ) -> dict[str, Any] | None:
         url = NCAA_STATS_URL.format(season=season)
-        etag = self._last_etag("ncaa-stats")
+        # A full run sends no ETag and skips the checksum shortcut, so the feed
+        # is parsed and written again even when the source has not changed.
+        etag = "" if full else self._last_etag("ncaa-stats")
         fetched = fetch(self.client, url, etag=etag)
 
-        if fetched.status_code == 304:
-            return None
-        checksum = fetched.checksum
-        if checksum == self._last_checksum("ncaa-stats"):
-            self._record_snapshot("ncaa-stats", fetched, changed=False)
-            return None
+        if not full:
+            if fetched.status_code == 304:
+                return None
+            checksum = fetched.checksum
+            if checksum == self._last_checksum("ncaa-stats"):
+                self._record_snapshot("ncaa-stats", fetched, changed=False)
+                return None
 
         try:
             raw = json.loads(fetched.body)
@@ -174,19 +201,21 @@ class Runner:
         self.db.write_output(job_id, "stats", season, output.model_dump(mode="json"))
         return {"detail": f"{len(stats)} team stat rows"}
 
-    def _ingest_bracket(self, season: int, job_id: int, started: str) -> dict[str, Any] | None:
+    def _ingest_bracket(
+        self, season: int, job_id: int, started: str, *, full: bool = False
+    ) -> dict[str, Any] | None:
         fetched = fetch_bracket(
             self.client,
             season,
             season - 1,
-            etag=self._last_etag("ncaa-bracket"),
+            etag="" if full else self._last_etag("ncaa-bracket"),
         )
-        if fetched.status_code == 304:
-            return None
-
-        if fetched.checksum == self._last_checksum("ncaa-bracket"):
-            self._record_snapshot("ncaa-bracket", fetched, changed=False)
-            return None
+        if not full:
+            if fetched.status_code == 304:
+                return None
+            if fetched.checksum == self._last_checksum("ncaa-bracket"):
+                self._record_snapshot("ncaa-bracket", fetched, changed=False)
+                return None
 
         payload = json.loads(fetched.body)
         bracket = parse_bracket(season, season - 1, payload)
@@ -197,8 +226,10 @@ class Runner:
         self.db.write_output(job_id, "bracket", season, output)
         return {"detail": f"{len(bracket.games)} games"}
 
-    def _ingest_news(self, season: int, job_id: int, started: str) -> dict[str, Any] | None:
-        etag = self._last_etag("espn-news")
+    def _ingest_news(
+        self, season: int, job_id: int, started: str, *, full: bool = False
+    ) -> dict[str, Any] | None:
+        etag = "" if full else self._last_etag("espn-news")
         fetched = fetch(
             self.client,
             ESPN_NEWS_URL,
@@ -206,12 +237,12 @@ class Runner:
             etag=etag,
             headers=NEWS_HEADERS,
         )
-        if fetched.status_code == 304:
-            return None
-
-        checksum = fetched.checksum
-        if checksum == self._last_checksum("espn-news"):
-            return None
+        if not full:
+            if fetched.status_code == 304:
+                return None
+            checksum = fetched.checksum
+            if checksum == self._last_checksum("espn-news"):
+                return None
 
         try:
             raw = json.loads(fetched.body)
@@ -234,6 +265,13 @@ class Runner:
             print("news unchanged")
             return
         print(f"news updated: {result['detail']}")
+
+    def run_bracket_once(self, season: int) -> None:
+        result = self._ingest_bracket(season, 0, timestamp())
+        if result is None:
+            print("bracket unchanged")
+            return
+        print(f"bracket updated: {result['detail']}")
 
     def _last_checksum(self, source: str) -> str:
         rows = self.db.query(

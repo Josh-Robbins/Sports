@@ -17,10 +17,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(prog="live-worker")
     parser.add_argument(
         "command",
-        choices=["run-once", "daemon", "model-once", "news-once"],
+        choices=["run-once", "daemon", "model-once", "news-once", "bracket-once"],
         help=(
             "run-once claims one job; daemon listens on Postgres; "
-            "model-once and news-once run directly"
+            "model-once, news-once and bracket-once run directly"
         ),
     )
     parser.add_argument("--source", default="ncaa-bracket")
@@ -43,6 +43,10 @@ def main() -> int:
 
         if args.command == "news-once":
             runner.run_news_once(settings.season)
+            return 0
+
+        if args.command == "bracket-once":
+            runner.run_bracket_once(settings.season)
             return 0
 
         return daemon(runner)
