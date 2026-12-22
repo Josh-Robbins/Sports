@@ -315,6 +315,42 @@ def merge_bracket(scores: dict[str, Any], official: dict[str, Any]) -> dict[str,
     return merged
 
 
+def _start_time(contest: dict[str, Any]) -> str:
+    """Return the tip-off time as RFC3339, or an empty string when unknown."""
+    epoch = _int(contest.get("startTimeEpoch"))
+    if epoch > 0 and contest.get("hasStartTime", True):
+        return datetime.fromtimestamp(epoch, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    raw = _clean(contest.get("startDate"))
+    if not raw:
+        return ""
+    for pattern in ("%m/%d/%Y", "%Y-%m-%d"):
+        try:
+            parsed = datetime.strptime(raw, pattern).replace(tzinfo=UTC)
+        except ValueError:
+            continue
+        return parsed.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return raw
+
+
+def _team_id(entry: dict[str, Any]) -> int:
+    return _int(entry.get("ncaaOrgId") or entry.get("teamId"))
+
+
+def _team_name(entry: dict[str, Any]) -> str:
+    return (
+        _clean(entry.get("nameShort"))
+        or _clean(entry.get("name"))
+        or _clean(entry.get("seoname"))
+        or _clean(entry.get("seoName"))
+        or _clean(entry.get("name6Char"))
+    )
+
+
+# The live feed has no region field. The four regional blocks are named in the
+# same order the board shows them, from the bracket id order in each round.
+REGION_NAMES = ["East", "West", "South", "Midwest"]
+
+
 def parse_bracket(season: int, ncaa_year: int, payload: dict[str, Any]) -> BracketPayload:
     data = payload.get("data", {})
     contests = data.get("mmlContests")
@@ -329,8 +365,28 @@ def parse_bracket(season: int, ncaa_year: int, payload: dict[str, Any]) -> Brack
         }
     )
     rounds = [value for value in rounds if value > 0]
+    if len(rounds) == 7:
+        # The first round in the live feed is the First Four play-in. The board
+        # bracket holds the 63 games from the round of 64 on.
+        rounds = rounds[1:]
     if len(rounds) != 6:
         raise SourceError(f"expected 6 rounds in the bracket feed, found {rounds}")
+
+    by_feed_round: dict[int, list[dict[str, Any]]] = {value: [] for value in rounds}
+    for contest in contests:
+        if not isinstance(contest, dict):
+            continue
+        round_number = _int(contest.get("round", {}).get("roundNumber"))
+        if round_number in by_feed_round:
+            by_feed_round[round_number].append(contest)
+
+    region_by_bracket: dict[int, str] = {}
+    for feed_round in rounds[:4]:
+        group = sorted(by_feed_round[feed_round], key=lambda item: _int(item.get("bracketId")))
+        block = max(1, len(group) // 4)
+        for position, contest in enumerate(group):
+            region = REGION_NAMES[min(position // block, 3)]
+            region_by_bracket[_int(contest.get("bracketId"))] = region
 
     games: list[dict[str, Any]] = []
     for contest in contests:
@@ -340,9 +396,12 @@ def parse_bracket(season: int, ncaa_year: int, payload: dict[str, Any]) -> Brack
         if round_number not in rounds:
             continue
         index = rounds.index(round_number) + 1
+        bracket_id = _int(contest.get("bracketId"))
         region_raw = contest.get("region") or {}
         region_code = str(region_raw.get("position") or "").strip().upper()
         region = REGIONS.get(region_code) or _clean(region_raw.get("title"))
+        if not region:
+            region = region_by_bracket.get(bracket_id, "")
         if index >= 5:
             region = "National"
 
@@ -356,8 +415,8 @@ def parse_bracket(season: int, ncaa_year: int, payload: dict[str, Any]) -> Brack
                 entry = slots[position]
             sides.append(
                 BracketSide(
-                    team_id=_int(entry.get("teamId")),
-                    name=_clean(entry.get("name")) or _clean(entry.get("seoName")),
+                    team_id=_team_id(entry),
+                    name=_team_name(entry),
                     seed=_int(entry.get("seed"), 16),
                     score=_int(entry.get("score")),
                 )
@@ -370,24 +429,32 @@ def parse_bracket(season: int, ncaa_year: int, payload: dict[str, Any]) -> Brack
         if not winner_id and sides[0].score and sides[1].score and sides[0].score != sides[1].score:
             winner_id = sides[0].team_id if sides[0].score > sides[1].score else sides[1].team_id
 
-        state = _clean(contest.get("gameState")).lower()
-        if winner_id:
+        state = _clean(contest.get("gameState")).upper()
+        if winner_id or state == "F":
             status = "final"
-        elif state in {"live", "in progress"} or _clean(contest.get("contestClock")):
+        elif state in {"LIVE", "IN PROGRESS", "I"} or _clean(contest.get("contestClock")):
             status = "live"
         else:
             status = "scheduled"
 
+        if status == "final":
+            state_label = "Final"
+        elif status == "live":
+            state_label = _clean(contest.get("gamestateDisplay")) or "Live"
+        else:
+            state_label = "Scheduled"
+
         games.append(
             {
-                "bracket_id": _int(contest.get("bracketId")),
+                "bracket_id": bracket_id,
                 "round_number": index,
                 "round_label": ROUND_LABELS[index - 1],
                 "region": region,
                 "status": status,
-                "state_label": _clean(contest.get("statusCodeDisplay")) or status.title(),
-                "starts_at": _clean(contest.get("startDate")),
-                "venue": _clean((contest.get("venue") or {}).get("name")),
+                "state_label": state_label,
+                "starts_at": _start_time(contest),
+                "venue": _clean((contest.get("location") or {}).get("venue"))
+                or _clean((contest.get("venue") or {}).get("name")),
                 "team_a": sides[0],
                 "team_b": sides[1],
                 "official_winner_team_id": winner_id,
@@ -443,4 +510,24 @@ def _pair(children: list[dict[str, Any]], parents: list[dict[str, Any]]) -> None
 
 
 def payload_to_dict(payload: BracketPayload) -> dict[str, Any]:
-    return payload.model_dump(mode="json")
+    """Flatten the bracket games to the flat fields the Go contract reads."""
+    body = payload.model_dump(mode="json")
+    games: list[dict[str, Any]] = []
+    for game in body.get("games", []):
+        side_a = game.pop("team_a", {}) or {}
+        side_b = game.pop("team_b", {}) or {}
+        game.update(
+            {
+                "team_a_team_id": side_a.get("team_id", 0),
+                "team_a_name": side_a.get("name", ""),
+                "team_a_seed": side_a.get("seed", 16),
+                "team_a_score": side_a.get("score", 0),
+                "team_b_team_id": side_b.get("team_id", 0),
+                "team_b_name": side_b.get("name", ""),
+                "team_b_seed": side_b.get("seed", 16),
+                "team_b_score": side_b.get("score", 0),
+            }
+        )
+        games.append(game)
+    body["games"] = games
+    return body
