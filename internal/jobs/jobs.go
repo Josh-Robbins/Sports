@@ -53,3 +53,32 @@ func (e *Enqueuer) HasOpen(ctx context.Context, kind string) (bool, error) {
 		Where(job.KindEQ(kind), job.StatusIn("queued", "running")).
 		Exist(ctx)
 }
+
+// HasOpenSource reports whether a queued or running job of this kind exists for
+// one source. Jobs without a source count as the default source, the same way
+// the worker reads them.
+func (e *Enqueuer) HasOpenSource(ctx context.Context, kind, source string) (bool, error) {
+	payloads, err := e.Client.Job.Query().
+		Where(job.KindEQ(kind), job.StatusIn("queued", "running")).
+		Select(job.FieldPayloadJSON).
+		Strings(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, raw := range payloads {
+		var payload struct {
+			Source string `json:"source"`
+		}
+		if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+			continue
+		}
+		jobSource := payload.Source
+		if jobSource == "" {
+			jobSource = "ncaa-bracket"
+		}
+		if jobSource == source {
+			return true, nil
+		}
+	}
+	return false, nil
+}

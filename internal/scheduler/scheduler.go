@@ -89,7 +89,7 @@ func (s *Scheduler) tick(ctx context.Context) time.Duration {
 			continue
 		}
 
-		open, err := s.Enqueuer.HasOpen(ctx, "ingest")
+		open, err := s.Enqueuer.HasOpenSource(ctx, "ingest", source)
 		if err != nil || open {
 			continue
 		}
