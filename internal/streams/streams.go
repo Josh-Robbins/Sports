@@ -9,6 +9,7 @@ import (
 
 type entry struct {
 	expires time.Time
+	ttl     time.Duration
 }
 
 // Registry maps an opaque stream id to a short attach window. The id is not an
@@ -31,11 +32,12 @@ func (r *Registry) Open(ttl time.Duration) string {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.rows[id] = entry{expires: time.Now().Add(ttl)}
+	r.rows[id] = entry{expires: time.Now().Add(ttl), ttl: ttl}
 	return id
 }
 
-// Valid reports whether the id may attach.
+// Valid reports whether the id may attach, and extends its window when it may.
+// Every valid attach or subscription update gives the id a full window again.
 func (r *Registry) Valid(id string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -43,10 +45,13 @@ func (r *Registry) Valid(id string) bool {
 	if !ok {
 		return false
 	}
-	if time.Now().After(row.expires) {
+	now := time.Now()
+	if now.After(row.expires) {
 		delete(r.rows, id)
 		return false
 	}
+	row.expires = now.Add(row.ttl)
+	r.rows[id] = row
 	return true
 }
 
