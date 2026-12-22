@@ -78,9 +78,12 @@ dies, the connection dies and the lock is released. On startup every worker trie
 `running` rows and requeues the ones with a free lock. Two workers cannot run the same job;
 a stale `running` row cannot hide a live worker.
 
-The browser gets a stable stream id from `OpenStream`. If the SSE connection drops, it
-reconnects with `last_event_id`; the server replays from the ring if the id is still inside the
-window, otherwise it sends an `invalidation` event and the client reads one fresh snapshot.
+The browser gets a short-lived stream id from `OpenStream`. A valid attach or subscription
+update gives the id a full window again. If the SSE connection drops, the client closes the
+source, asks for a new stream id, opens a new EventSource and reads the board once, because
+the new stream starts at the live tail. The server still replays from the ring when
+`Last-Event-ID` is present, and sends an `invalidation` event when the id is outside the
+window.
 
 ## Revision model
 
@@ -116,6 +119,10 @@ Public read on the board, model summary, game detail and news. Operator-only:
 anything else is compared in constant time. The session is a signed HMAC cookie
 `live_session` valid for 12 hours, `HttpOnly`, `SameSite=Lax`, `Secure` in production.
 Mutating RPCs also require `X-Live-Request: 1`, which a cross-site form cannot set.
+`TriggerIngest` takes a `source` field: `ncaa-bracket`, `ncaa-stats`, `espn-news` or `all`. Any
+other value is rejected with an invalid argument error. `TriggerIngest` also accepts `full` to
+bypass the worker's fetch caches. `TriggerModel` has no such flag; a model run always reads the
+current data and projects every game.
 
 ## Deployment
 

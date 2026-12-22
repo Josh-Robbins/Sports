@@ -27,8 +27,14 @@ worker. Metrics and evaluation are Go bookkeeping and already read `predictions`
 
 | `kind` | Payload | What the worker does |
 |---|---|---|
-| `ingest` | `{"source": "ncaa-bracket" \| "ncaa-stats" \| "espn-news" \| "all"}` | Fetch each source that is due, parse it, write a `source_snapshots` row and a `model_outputs` row with the parsed payload. Go applies it. |
+| `ingest` | `{"source": "ncaa-bracket" \| "ncaa-stats" \| "espn-news" \| "all", "full": false}` | Fetch the named source, parse it, write a `source_snapshots` row and a `model_outputs` row with the parsed payload. Go applies it. `all` runs all three sources in one job. |
 | `model` | `{"season": 2026}` | Read `games` and `team_stats`, project every game, write a `model_outputs` row with the result. |
+
+`ingest` accepts `full: true` and it forces a fresh pass. The worker sends no `If-None-Match` and
+skips the checksum shortcut, so the source is fetched, parsed and written again even when it has
+not changed. With `all`, each source runs in turn; a failure in one does not stop the others,
+and the job fails after the list. The `model` job has no `full` flag: the worker keeps no cache
+and already projects every game on each run.
 
 Both kinds only insert a `model_outputs` row. The worker never writes a domain table, and it
 never queues the next job. The outbox/notify path is Go's job after apply.

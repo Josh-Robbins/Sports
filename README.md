@@ -25,10 +25,12 @@ go run ./cmd/server
 # http://127.0.0.1:8080
 ```
 
-Run the model and the news once. The Go server applies pending worker output on its next
-start with SQLite (there is no `LISTEN` on SQLite), so restart it after these commands:
+Run the bracket fetch, the model and the news once. The Go server applies pending worker
+output on its next start with SQLite (there is no `LISTEN` on SQLite), so restart it after
+these commands:
 
 ```bash
+uv run --project worker python -m live_worker bracket-once
 uv run --project worker python -m live_worker model-once
 uv run --project worker python -m live_worker news-once
 ```
@@ -36,7 +38,8 @@ uv run --project worker python -m live_worker news-once
 Or do all steps in one go, then reload the page:
 
 ```bash
-uv run --project worker python -m live_worker model-once \
+uv run --project worker python -m live_worker bracket-once \
+  && uv run --project worker python -m live_worker model-once \
   && uv run --project worker python -m live_worker news-once \
   && go run ./cmd/server
 ```
