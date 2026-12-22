@@ -3038,7 +3038,8 @@ code {
   font-weight: 700;
 }
 
-.field input {
+.field input,
+.field select {
   font: inherit;
   text-transform: none;
   letter-spacing: 0;

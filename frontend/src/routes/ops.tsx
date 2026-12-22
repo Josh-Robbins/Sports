@@ -10,10 +10,20 @@ export const Route = createFileRoute("/ops")({
   component: OpsPage
 })
 
+const INGEST_SOURCES = [
+  { value: "all", label: "All sources" },
+  { value: "ncaa-bracket", label: "NCAA bracket" },
+  { value: "ncaa-stats", label: "NCAA stats" },
+  { value: "espn-news", label: "ESPN news" }
+] as const
+
+type IngestSource = (typeof INGEST_SOURCES)[number]["value"]
+
 function OpsPage() {
   const queryClient = useQueryClient()
   const [password, setPassword] = useState("")
   const [message, setMessage] = useState("")
+  const [source, setSource] = useState<IngestSource>("all")
 
   const sessionQuery = useQuery({
     queryKey: ["session"],
@@ -54,10 +64,12 @@ function OpsPage() {
   })
 
   const trigger = useMutation({
-    mutationFn: async (kind: "ingest" | "model") => {
+    mutationFn: async (
+      input: { kind: "ingest"; source: IngestSource } | { kind: "model" }
+    ) => {
       const response =
-        kind === "ingest"
-          ? await opsClient.triggerIngest({}, writeOptions)
+        input.kind === "ingest"
+          ? await opsClient.triggerIngest({ source: input.source }, writeOptions)
           : await opsClient.triggerModel({}, writeOptions)
       return response.job
     },
@@ -108,16 +120,29 @@ function OpsPage() {
               {sessionQuery.data?.expiresAt ? shortTime(sessionQuery.data.expiresAt) : "later"}.
             </span>
             <div className="row-actions">
+              <label className="field">
+                <span>Source</span>
+                <select
+                  value={source}
+                  onChange={(event) => setSource(event.target.value as IngestSource)}
+                >
+                  {INGEST_SOURCES.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button
                 className="button"
-                onClick={() => trigger.mutate("ingest")}
+                onClick={() => trigger.mutate({ kind: "ingest", source })}
                 disabled={trigger.isPending}
               >
-                Sync sources
+                Sync source
               </button>
               <button
                 className="button"
-                onClick={() => trigger.mutate("model")}
+                onClick={() => trigger.mutate({ kind: "model" })}
                 disabled={trigger.isPending}
               >
                 Run model
