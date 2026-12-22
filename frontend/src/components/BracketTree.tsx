@@ -2,7 +2,6 @@ import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "reac
 
 import type { Game, Round } from "../gen/live/v1/domain_pb"
 import { number } from "../lib/format"
-import { GameCard } from "./GameCard"
 
 type ConnectorPath = {
   id: string
@@ -40,7 +39,7 @@ export function BracketTree({
   teamsOf
 }: {
   rounds: Round[]
-  renderGame?: (game: Game) => ReactNode
+  renderGame: (game: Game) => ReactNode
   winnerOf?: (game: Game) => string
   teamsOf?: (game: Game) => Array<string | undefined>
 }) {
@@ -158,7 +157,7 @@ export function BracketTree({
                     gridRow: `${gameIndex * span + 1} / span ${span}`
                   }}
                 >
-                  {renderGame ? renderGame(game) : <GameCard game={game} />}
+                  {renderGame(game)}
                 </div>
               ))}
             </div>
