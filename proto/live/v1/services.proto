@@ -52,11 +52,11 @@ message GetOpsStateResponse {
 
 message TriggerIngestRequest {
   bool full = 1;
+  // source is one of "ncaa-bracket", "ncaa-stats" or "espn-news".
+  string source = 2;
 }
 
-message TriggerModelRequest {
-  bool full = 1;
-}
+message TriggerModelRequest {}
 
 message JobResponse {
   JobView job = 1;

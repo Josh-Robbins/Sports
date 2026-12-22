@@ -72,7 +72,6 @@ func (s *BoardServer) GetModelSummary(ctx context.Context, req *connect.Request[
 type OpsServer struct {
 	Store *store.Store
 	Jobs  *jobs.Enqueuer
-	Auth  *auth.Manager
 }
 
 // GetOpsState returns jobs, runs and schedules. Reading is public.
@@ -84,13 +83,24 @@ func (s *OpsServer) GetOpsState(ctx context.Context, _ *connect.Request[livev1.G
 	return connect.NewResponse(&livev1.GetOpsStateResponse{State: state}), nil
 }
 
+// ingestSources lists the source names the worker accepts.
+var ingestSources = map[string]bool{
+	"ncaa-bracket": true,
+	"ncaa-stats":   true,
+	"espn-news":    true,
+	"all":          true,
+}
+
 // TriggerIngest queues a source refresh.
 func (s *OpsServer) TriggerIngest(ctx context.Context, req *connect.Request[livev1.TriggerIngestRequest]) (*connect.Response[livev1.JobResponse], error) {
 	if err := s.requireOperator(ctx, req.Header()); err != nil {
 		return nil, err
 	}
+	if !ingestSources[req.Msg.Source] {
+		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("source must be ncaa-bracket, ncaa-stats, espn-news or all"))
+	}
 	job, err := s.Jobs.Enqueue(ctx, "ingest", map[string]any{
-		"source": "ncaa-bracket",
+		"source": req.Msg.Source,
 		"full":   req.Msg.Full,
 	})
 	if err != nil {
@@ -108,7 +118,7 @@ func (s *OpsServer) TriggerModel(ctx context.Context, req *connect.Request[livev
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
-	job, err := s.Jobs.Enqueue(ctx, "model", map[string]any{"season": season, "full": req.Msg.Full})
+	job, err := s.Jobs.Enqueue(ctx, "model", map[string]any{"season": season})
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
