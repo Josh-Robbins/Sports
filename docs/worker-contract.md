@@ -14,11 +14,11 @@ This document is the agreement between both sides. If you change a payload, bump
 |---|---|---|
 | `tournaments`, `regions`, `teams`, `team_stats`, `games`, `predictions` | Go | Ent migrations create them. The board only reads these. |
 | `jobs` | Go inserts; worker updates status | `pg_notify('live_jobs')` is sent in the same transaction as the insert. |
-| `outbox` | both | The worker inserts; the Go dispatcher publishes and marks `published_at`. |
+| `outbox` | Go | Go inserts, publishes and marks `published_at` after applying worker outputs. |
 | `ingest_runs`, `source_snapshots`, `model_outputs` | worker | Go reads them for `/ops`. A `model_outputs` row is applied once and then stamped `applied_at`. |
 | `model_runs` | Go | Written when a `model` payload is applied, because the run and its predictions must agree. |
 | `news_items` | Go | Replaced from a `news` payload. The public board reads it through `GetNews`; the worker never writes it. |
-| `source_state`, `ops_state` | Go | The worker only reads `source_state` for the ETag of its last snapshot. |
+| `source_states` | Go schedules; worker records check outcome | ETags come from `source_snapshots`; there is no `ops_state` table. |
 
 `model_runs` is the one deviation from the original four-table list: Go writes it, not the
 worker. Metrics and evaluation are Go bookkeeping and already read `predictions`.
@@ -40,7 +40,7 @@ Both kinds only insert a `model_outputs` row. The worker never writes a domain t
 never queues the next job. The outbox/notify path is Go's job after apply.
 
 A job row has `id`, `kind`, `payload_json`, `status` (`queued` / `running` / `done` / `failed`),
-`attempts`, `run_after`, `error`, `locked_by`, `created_at`, `started_at`, `finished_at`.
+`attempts`, `run_after`, `error`, `created_at`, `started_at`, `finished_at`.
 
 ## Claim protocol
 
@@ -57,13 +57,15 @@ A job row has `id`, `kind`, `payload_json`, `status` (`queued` / `running` / `do
    LIMIT 1;
    ```
 
-   Then `UPDATE ... SET status = 'running', attempts = attempts + 1, locked_by = $pid` in the
-   same transaction.
-3. Take `pg_try_advisory_lock($job_id)` on a dedicated pinned connection. If the lock is not
-   free, another worker owns the row; leave it alone.
-4. Run the job. The result rows are written in one transaction.
+3. Take `pg_try_advisory_lock($job_id)` on the claim connection before committing the
+   `UPDATE ... SET status = 'running', started_at = now(), attempts = attempts + 1`.
+   Keep this session pinned. If the lock is not free, leave the row alone.
+4. Run the job after committing the claim. Output and its `live_outputs` notification
+   share a transaction. Snapshot metadata is recorded after the durable output so a
+   failed output write cannot make the retry skip that payload.
 5. Release the advisory lock and close the pinned connection.
-6. Block on `notifies()` until the next notification. There is no timer and no heartbeat.
+6. Wait for a notification or the earliest queued retry deadline. With no queued retry,
+   wait indefinitely. There is no heartbeat write or fixed polling interval.
 
 On startup a worker looks for `status = 'running'` rows, tries the advisory lock, and requeues
 any whose lock is free. With SQLite there is no advisory lock, so `run-once` does a single
@@ -74,7 +76,7 @@ direct pass and the Go server applies pending outputs at startup.
 `attempts` increments on every claim. On failure:
 
 ```
-run_after = now() + min(2^attempts * 30s, 15min)
+run_after = now() + min(2^(attempts - 1) * 30s, 15min)
 ```
 
 After 5 attempts the row becomes `failed` and the error is stored (truncated to 1000 chars).

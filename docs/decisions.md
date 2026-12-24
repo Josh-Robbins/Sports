@@ -43,8 +43,8 @@ and a separate relay process (another moving part, and another idle loop).
 
 There is no Docker on this machine, so local development runs on SQLite through modernc. It
 has no `LISTEN/NOTIFY`, no `SKIP LOCKED` and no advisory locks. In that profile the worker
-runs with `run-once`, and the Go server applies pending worker output at startup and when
-`/ops` is read. Postgres remains the production path and the only place the crash-safe claim
+runs with `run-once`, and the Go server applies pending worker output at startup.
+Postgres remains the production path and the only place the crash-safe claim
 protocol is exercised.
 
 This is a documented deviation from "Postgres everywhere", not a second product mode.

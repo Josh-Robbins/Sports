@@ -1,54 +1,40 @@
 # NCAA Live
 
-An event-driven NCAA bracket board. A Go server owns the schema, the API, the schedule and
-the browser stream. A Python worker does the fetching, parsing, modeling and headline tone.
-A visitor can build a device-local bracket, run probability tests, follow the score and read
-the news. There is no heartbeat, no polling loop and no Python HTTP surface.
+An event-driven NCAA bracket board. A Go server owns the schema, API, schedule and
+browser stream. A Python worker fetches sources, computes projections and scores
+headline tone. React renders the board and saves each visitor's bracket locally.
 
-```
-Browser ── Connect-RPC /rpc + SSE /live ──> Go server ──> Postgres
-                                               ^             │
-                                               │   jobs / notify
-                                               │             v
-                                            outbox <── Python worker
-```
+## Local development
 
-## Quick start (SQLite, no Docker)
+Requires Go 1.26.7, Node 22, Python 3.13+ and uv. Generate the ignored protobuf
+contracts before the first build:
 
 ```bash
-# 1. Seed a season and the sample bracket
-go run ./cmd/seed -season 2026
+sh scripts/generate.sh
+# Windows PowerShell: ./scripts/generate.ps1
 
-# 2. Build the UI once, then start the server
-cd frontend && npm install && npm run build && cd ..
+go run ./cmd/seed -demo -season 2026
+npm --prefix frontend run build
 go run ./cmd/server
 # http://127.0.0.1:8080
 ```
 
-Run the bracket fetch, the model and the news once. The Go server applies pending worker
-output on its next start with SQLite (there is no `LISTEN` on SQLite), so restart it after
-these commands:
+The generation script installs pinned generators under `.tools/bin`, installs the
+frontend with `npm ci`, and generates Go/TypeScript contracts. Docker performs
+these steps inside its build and needs no host Go, Node, Python or Buf installation.
+
+For frontend development, `npm --prefix frontend run dev` serves port 5173 and
+proxies the API and stream to port 8080. SQLite is a development profile only.
+To populate projections or fetch real data locally:
 
 ```bash
-uv run --project worker python -m live_worker bracket-once
-uv run --project worker python -m live_worker model-once
-uv run --project worker python -m live_worker news-once
+uv run --frozen --project worker python -m live_worker bracket-once
+uv run --frozen --project worker python -m live_worker model-once
+uv run --frozen --project worker python -m live_worker news-once
 ```
 
-Or do all steps in one go, then reload the page:
-
-```bash
-uv run --project worker python -m live_worker bracket-once \
-  && uv run --project worker python -m live_worker model-once \
-  && uv run --project worker python -m live_worker news-once \
-  && go run ./cmd/server
-```
-
-### Frontend dev server
-
-```bash
-cd frontend && npm run dev   # 127.0.0.1:5173, proxies /rpc and /live to :8080
-```
+Restart the Go server after these commands to apply SQLite worker outputs.
+Production Postgres applies outputs automatically through notifications.
 
 ## What a visitor can do
 
@@ -67,95 +53,96 @@ cd frontend && npm run dev   # 127.0.0.1:5173, proxies /rpc and /live to :8080
   headline tone and averages it by team. It is not a fan poll or a locker-room report. News
   reads on open or Refresh and does not use the score SSE stream.
 
-## Postgres and Docker
+## Docker and VPS deployment
+
+Copy `.env.example` to `.env` and configure separate database, session and operator
+secrets. For a local Docker test:
 
 ```bash
-docker compose up --build
+docker compose -f compose.yaml -f compose.local.yaml up --build --wait
 ```
 
-Three containers:
+The VPS uses `compose.yaml` plus `compose.vps.yaml`, with Traefik/Cloudflare ingress,
+no published host ports, an isolated Postgres network and worker egress. See
+[the deployment runbook](docs/deployment.md) for staging, cutover from the existing
+`official-cbb` stack, verification, backups and rollback. The default seed service
+creates the schema and schedules only; sample bracket data requires `-demo` and is
+rejected in production.
 
-| Service | Port | Notes |
-|---|---|---|
-| `api` | 8080 | Serves the built frontend, Connect-RPC and SSE |
-| `worker` | none | `LISTEN live_jobs`, advisory lock per job |
-| `postgres` | 5432 (internal) | Data in the `pgdata` volume |
+## Jobs and updates
 
-Set these before `docker compose up --build`:
-
-```bash
-export LIVE_SESSION_KEY="$(openssl rand -hex 32)"
-export LIVE_OPERATOR_PASSWORD="choose-one"
-```
-
-The `seed` service runs once, seeds the season, exits, and the API starts after it. The compose
-file runs the API with `LIVE_ENV=production`, so a `LIVE_SESSION_KEY` is required. Postgres
-needs no extension.
-
-## Jobs, schedule and no heartbeat
-
-- A trigger is a `jobs` row plus `pg_notify('live_jobs')` in one transaction.
-- The worker listens, claims with `FOR UPDATE SKIP LOCKED`, holds `pg_try_advisory_lock` for
-  the whole job, and then blocks on `notifies()` until the next notification. There is no
-  timer in the job loop.
-- The worker writes its result and an outbox row in one transaction. Go applies worker output
-  and publishes one board snapshot per real change.
-- Go decides when a source is due: 20 s while a game is live, 2 min from two hours before
-  tip-off, 10 min while the tournament is active, 6 h when idle, 24 h off-season. A refresh
-  in `/ops` sets it to now.
-- News is a separate source: 15 min while a game is live or tip-off is within 2 h, 1 h while
-  the tournament is active, 6 h off-season. A news change does not bump the board revision and
-  does not publish an SSE frame.
-- A payload hash is kept in `source_snapshots`. An unchanged fetch writes nothing and
-  publishes nothing. `If-None-Match` is used when the source returns an ETag.
-
-SSE sends a `: keep-alive` comment every 60 s so a proxy does not close an idle stream. It is
-not a trigger and it does no database work.
+- Go enqueues a durable job and its Postgres notification in one transaction.
+- The worker claims with `FOR UPDATE SKIP LOCKED` and holds a session advisory lock
+  until the job completes. Startup recovery requeues orphaned jobs.
+- The idle worker waits for notifications. A queued retry supplies a deadline so
+  retries run without waiting for another job; there is no heartbeat write.
+- Worker output and `live_outputs` notification commit together. The API listens,
+  applies payloads and publishes changed board snapshots. Startup/reconnect scans
+  and a one-minute recovery scan cover interrupted output delivery.
+- Source checks adapt to game activity. An unchanged payload produces no board
+  change or SSE frame; ingest status and snapshot metadata can still be recorded.
+- SSE comments every 60 seconds keep proxies from closing idle connections. News
+  is separate and loads on open or Refresh, without score-stream events.
 
 ## Layout
 
-| Path | What |
+| Path | Purpose |
 |---|---|
-| `cmd/server`, `internal/` | Go API, Ent schema, hub, outbox, scheduler |
-| `proto/live/v1` | Protobuf contract, generated into `gen/go` and `frontend/src/gen` |
-| `worker/` | Python worker, no framework, `uv` managed |
-| `frontend/` | React, TanStack Router and Query, one Live Client |
-| `docs/` | Architecture, decisions, worker contract |
-| `legacy/` | The previous FastAPI app, kept as reference |
+| `cmd/` | API, schema/demo initializer and container healthcheck commands |
+| `internal/` | Go API, Ent schema/generated code, store, scheduler and events |
+| `proto/live/v1/` | Contracts generated into `gen/go/` and `frontend/src/gen/` |
+| `frontend/` | React UI, routing, live client, unit and browser tests |
+| `worker/` | Python ingestion/model worker and its locked dependencies |
+| `scripts/` | Reproducible generation and isolated browser-test fixtures |
+| `docs/` | Architecture, worker contract and deployment runbook |
+| `docs/reference/` | Archived requirements and framework design notes |
+| `.github/workflows/` | Unit, Postgres integration, browser and Docker checks |
 
-## Tests
+The previous FastAPI app was removed from tracked source and remains in Git history.
+Ignored local legacy data is preserved and excluded from builds.
+
+## Validation
 
 ```bash
-go test ./... && go vet ./...
-cd worker && uv run pytest && uv run ruff check .
-cd frontend && npm run test && npm run test:e2e && npm run typecheck
+go test ./...
+go vet ./...
+uv run --frozen --project worker pytest
+uv run --frozen --project worker ruff check worker scripts/seed-e2e.py
+npm --prefix frontend run check
+npm --prefix frontend test
+cd frontend
+npx playwright install chromium
+npm run test:e2e
 ```
 
-`npm run test:e2e` needs the server on `127.0.0.1:8080` with a seeded database.
-Playwright installs its browser with `npx playwright install chromium`.
+Browser tests launch their own server on port 18080 with a temporary SQLite database,
+sample bracket, model output and deterministic news. They do not use the local app's
+data or fetch external feeds. Build the frontend before running them.
+
+Set `LIVE_TEST_DATABASE_URL` to a disposable Postgres database to enable integration
+checks for transactional notifications, live output application, job locks and
+retries. Tests create/drop isolated schemas. CI supplies Postgres and additionally
+builds containers from a clean checkout and checks container startup/readiness.
 
 ## Generation
 
+Rerun the generation script after editing protobuf contracts. For Ent schema edits:
+
 ```bash
-buf generate                      # proto -> Go and TypeScript
 go run entgo.io/ent/cmd/ent generate ./internal/ent/schema --target internal/ent
 ```
 
-`frontend/src/gen` and `frontend/src/routeTree.gen.ts` are generated and ignored; run
-`buf generate` after a clean clone before `npm run build`.
+Ent code is committed; protobuf and router outputs are generated and ignored.
+`internal/ent/tx_sql.go` is a maintained extension alongside generated Ent files.
 
 ## Known limits
 
-- SQLite is a development profile only. It has no `LISTEN/NOTIFY`, no `SKIP LOCKED` and no
-  advisory locks, so the Go server applies pending worker output at startup and serves one
-  writer at a time. Postgres is the production path.
-- The source adapters target the public NCAA bracket page. If its persisted-query hash
-  changes, the fetch fails loudly and `/ops` shows the error. There is no name-hash fallback.
-- Metrics only count predictions stored before tip-off. A season with no pregame predictions
-  shows "no graded games", not a number.
-- A visitor bracket is device-local. Clearing browser storage removes it, and it does not sync
-  to another device. Picks on games that already started are shown but not scored.
-- News tone is a word-list score for a headline and summary. It is not a fan poll, and it
-  cannot hear a coach, a player or a crowd.
-- The ESPN news endpoint rejects the NCAA `Origin`/`Referer` pair and some non-browser clients;
-  the worker sends normal ESPN web headers.
+- Run one API replica: the SSE hub and output apply path are process-local.
+- SQLite has no Postgres notifications or advisory locks and is for development.
+- NCAA adapters depend on upstream page/query shapes; source failures appear in
+  `/ops`. Successful container health is not proof of successful source ingestion.
+- Visitor brackets stay in their browser and do not sync across devices.
+- Metrics grade only predictions saved before tip-off. News tone is a word-list
+  score of headlines and summaries, not a fan poll or a locker-room report.
+- Source history has no automatic retention policy; monitor disk use and archive
+  snapshots deliberately. Backup and restore procedures are in the runbook.

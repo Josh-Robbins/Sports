@@ -13,16 +13,17 @@
 ## Data flow
 
 1. Go's scheduler sleeps until the earliest `source_state.next_check_at`, then inserts a `jobs`
-   row plus `pg_notify('live_jobs')` in one transaction. It wakes at startup and when an
-   operator presses refresh. It never scans on a fixed interval; the next due time is computed
+   row plus `pg_notify('live_jobs')` in one transaction. Operator refresh enqueues directly.
+   The next due time is computed
    from the board state and stored.
 2. The worker claims a job with `FOR UPDATE SKIP LOCKED`, holds a session advisory lock, fetches
    the source with conditional headers, and hashes the body.
-3. If the hash equals the last snapshot, the worker writes nothing and returns. The board does
-   not change, so no frame is sent.
+3. If the hash equals the last snapshot, no domain output is written. Ingest status and
+   snapshot metadata may still be recorded; the board does not change or publish a frame.
 4. Otherwise the worker parses the page, writes `source_snapshots`, `ingest_runs` and a
    `model_outputs` row with a versioned JSON payload.
-5. Go applies the payload inside one transaction: it validates the shape, replaces the season's
+5. Go listens on `live_outputs`, scans durable pending outputs at startup/reconnect and once
+   per minute for recovery, then applies the payload: it validates the shape, replaces the season's
    games (bracket) or predicts every game (model), upserts the teams and stats, and writes a
    `model_runs` row.
 6. After commit Go evaluates final games, bumps the tournament revision and publishes one board
@@ -109,7 +110,9 @@ window.
 News uses a separate schedule: 15 min while a game is live or tip-off is within 2 h, 1 h while
 the tournament is active, and 6 h off-season. A news change does not bump the board revision.
 
-The API computes the next due time after every apply. The worker never changes it.
+The scheduler recomputes intervals when it wakes, including after applied worker output.
+The worker never changes the next due time.
+Initial source checks are due immediately; changing an interval does not postpone overdue work.
 
 ## Auth
 
@@ -126,8 +129,11 @@ current data and projects every game.
 
 ## Deployment
 
-Three containers: `api`, `worker`, `postgres`. Only `api` publishes a port. The worker has no
-port and no health endpoint; its liveness is the advisory lock. Postgres is not exposed.
+Three persistent containers (`api`, `worker`, `postgres`) and a one-shot schema initializer
+(`seed`). Production publishes no host ports: Traefik reaches the API through a dedicated
+edge network. The worker has no HTTP port; its resident LISTEN session identifies it as online
+even while idle, and its per-job advisory lock protects recovery. Postgres stays internal.
+See [deployment.md](deployment.md) for the maintained deployment and rollback procedure.
 
 SQLite is the local profile. It cannot do `LISTEN/NOTIFY`, `SKIP LOCKED` or advisory locks, so
 the Go server applies pending worker output at startup and `/ops` reads the database directly.
