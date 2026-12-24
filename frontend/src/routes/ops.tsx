@@ -120,19 +120,18 @@ function OpsPage() {
               {sessionQuery.data?.expiresAt ? shortTime(sessionQuery.data.expiresAt) : "later"}.
             </span>
             <div className="row-actions">
-              <label className="field">
-                <span>Source</span>
-                <select
-                  value={source}
-                  onChange={(event) => setSource(event.target.value as IngestSource)}
-                >
-                  {INGEST_SOURCES.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <select
+                className="source-select"
+                aria-label="Source"
+                value={source}
+                onChange={(event) => setSource(event.target.value as IngestSource)}
+              >
+                {INGEST_SOURCES.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
               <button
                 className="button"
                 onClick={() => trigger.mutate({ kind: "ingest", source })}
@@ -192,7 +191,7 @@ function OpsPage() {
                 <th>Status</th>
                 <th>Attempts</th>
                 <th>Created</th>
-                <th>Error</th>
+                <th className="col-error">Error</th>
               </tr>
             </thead>
             <tbody>
