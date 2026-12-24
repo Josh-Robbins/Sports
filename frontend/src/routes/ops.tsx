@@ -24,6 +24,7 @@ function OpsPage() {
   const queryClient = useQueryClient()
   const [password, setPassword] = useState("")
   const [message, setMessage] = useState("")
+  const [messageIsError, setMessageIsError] = useState(false)
   const [source, setSource] = useState<IngestSource>("all")
 
   const sessionQuery = useSession()
@@ -41,7 +42,8 @@ function OpsPage() {
     mutationFn: async () => (await authClient.login({ password }, writeOptions)).session,
     onSuccess: async (session) => {
       setPassword("")
-      setMessage("Signed in as operator.")
+      setMessage("")
+      setMessageIsError(false)
       queryClient.setQueryData(sessionQueryOptions.queryKey, session)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["session"] }),
@@ -50,6 +52,7 @@ function OpsPage() {
     },
     onError: (error) => {
       setMessage(error instanceof ConnectError ? error.rawMessage : "Login failed.")
+      setMessageIsError(true)
     }
   })
 
@@ -65,10 +68,12 @@ function OpsPage() {
     },
     onSuccess: async (job) => {
       setMessage(`Job ${job?.id} queued (${job?.kind}).`)
+      setMessageIsError(false)
       await queryClient.invalidateQueries({ queryKey: ["ops"] })
     },
     onError: (error) => {
       setMessage(error instanceof ConnectError ? error.rawMessage : "Command failed.")
+      setMessageIsError(true)
     }
   })
 
@@ -78,25 +83,29 @@ function OpsPage() {
     <div className="page">
       <header className="page-head">
         <div>
-          <p className="eyebrow">Season {state?.season ?? "—"}</p>
+          <p className="eyebrow">
+            {state?.season ? `Season ${state.season}` : "Operator access"}
+          </p>
           <h1>Operations</h1>
           <p className="lede">
             The worker listens for a job notification. Nothing polls. The schedule asks a source
             again only when its adaptive timer is due.
           </p>
         </div>
-        <div className="ops-status">
-          <span className={`pill ${state?.workerOnline ? "pill-live" : "pill-scheduled"}`}>
-            {state?.workerOnline ? "Worker online" : "Worker idle"}
-          </span>
-          <span className="muted small">Next check {shortTime(state?.nextCheckAt)}</span>
-          <button
-            className="button ghost"
-            onClick={() => queryClient.invalidateQueries({ queryKey: ["ops"] })}
-          >
-            Refresh
-          </button>
-        </div>
+        {state ? (
+          <div className="ops-status">
+            <span className={`pill ${state.workerOnline ? "pill-live" : "pill-scheduled"}`}>
+              {state.workerOnline ? "Worker online" : "Worker idle"}
+            </span>
+            <span className="muted small">Next check {shortTime(state.nextCheckAt)}</span>
+            <button
+              className="button ghost"
+              onClick={() => queryClient.invalidateQueries({ queryKey: ["ops"] })}
+            >
+              Refresh
+            </button>
+          </div>
+        ) : null}
       </header>
 
       <section className="panel auth-panel">
@@ -170,7 +179,11 @@ function OpsPage() {
             </p>
           </form>
         )}
-        {message ? <p className="notice">{message}</p> : null}
+        {message ? (
+          <p className={`notice${messageIsError ? " notice-error" : ""}`} role={messageIsError ? "alert" : undefined}>
+            {message}
+          </p>
+        ) : null}
       </section>
 
       {operator ? (
@@ -248,7 +261,7 @@ function OpsPage() {
           <h2>Sources</h2>
           {state?.sources.length ? (
             <div className="table-wrap">
-              <table className="table">
+              <table className="table table-sources">
                 <thead>
                   <tr>
                     <th>Source</th>
@@ -279,7 +292,7 @@ function OpsPage() {
         <h2>Snapshots</h2>
         {state?.snapshots.length ? (
           <div className="table-wrap">
-            <table className="table">
+            <table className="table table-snapshots">
               <thead>
                 <tr>
                   <th>Source</th>
