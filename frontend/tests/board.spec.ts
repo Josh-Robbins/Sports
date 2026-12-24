@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test"
 
-// Runs against the Go server on 127.0.0.1:8080, which serves frontend/dist and
+// Runs against the Go server on 127.0.0.1:18080, which serves frontend/dist and
 // the seeded 2026 bracket.
 
 test("command center shows the East region, Duke and a projection", async ({ page }) => {
