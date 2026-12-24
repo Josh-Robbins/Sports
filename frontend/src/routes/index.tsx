@@ -40,7 +40,7 @@ const REGION_ACCENTS: Record<string, string> = {
   East: "#5aa9ff",
   West: "#f4c56b",
   South: "#5fe3d2",
-  Midwest: "#ff8b9a",
+  Midwest: "#a78bfa",
   Finals: "#f2eee4"
 }
 
@@ -48,7 +48,7 @@ const SEED_COLORS: Record<string, string> = {
   gold: "#f4c56b",
   blue: "#7db7ff",
   teal: "#5fe3d2",
-  red: "#ff8b9a",
+  red: "#a78bfa",
   unknown: "#8ea3c6"
 }
 

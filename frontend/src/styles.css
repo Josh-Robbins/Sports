@@ -225,8 +225,8 @@ code {
 }
 
 .live-offline {
-  color: #ff8b9a;
-  border-color: rgba(255, 139, 154, 0.4);
+  color: #f0455a;
+  border-color: rgba(240, 69, 90, 0.4);
 }
 
 /* ---------- layout ---------- */
@@ -536,12 +536,12 @@ code {
   overflow: hidden;
   text-decoration: none;
   color: #dbe6f8;
-  border: 1px solid rgba(154, 177, 216, 0.16);
+  border: 1px solid rgba(154, 177, 216, 0.34);
   border-radius: 10px;
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0)),
-    linear-gradient(180deg, #0d1728, #0a1422);
-  box-shadow: 0 12px 24px rgba(3, 8, 17, 0.32);
+    linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.01)),
+    linear-gradient(180deg, #1b2c49, #13223a);
+  box-shadow: 0 12px 26px rgba(2, 6, 14, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
   transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
@@ -585,9 +585,9 @@ code {
 }
 
 .game .pill-final {
-  background: rgba(208, 53, 73, 0.18);
-  border-color: rgba(208, 53, 73, 0.3);
-  color: #ffb7bd;
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(154, 177, 216, 0.3);
+  color: #dbe6f8;
 }
 
 .game .pill-live {
@@ -674,7 +674,7 @@ code {
 }
 
 .game-meter__a {
-  background: linear-gradient(90deg, rgba(244, 59, 56, 0.94), rgba(255, 159, 159, 0.55));
+  background: linear-gradient(90deg, #d7263d, #f4c56b);
 }
 
 .game-meter__b {
@@ -1071,7 +1071,7 @@ code {
 }
 
 .detail .prob-big {
-  color: #ff8b9a;
+  color: #f0455a;
 }
 
 .detail .back {
@@ -1083,9 +1083,9 @@ code {
 }
 
 .detail .pill-final {
-  border-color: rgba(208, 53, 73, 0.3);
-  background: rgba(208, 53, 73, 0.18);
-  color: #ffb7bd;
+  border-color: rgba(154, 177, 216, 0.3);
+  background: rgba(255, 255, 255, 0.07);
+  color: #dbe6f8;
 }
 
 .detail .pill-live {
@@ -1135,8 +1135,8 @@ code {
 }
 
 .error-cell {
-  color: var(--red-dark);
-  font-size: 0.78rem;
+  color: #f0455a;
+  font-size: 0.82rem;
   max-width: 28rem;
   overflow-wrap: anywhere;
 }
@@ -1346,7 +1346,7 @@ code {
 }
 
 .pick-foot__chosen {
-  color: #ffb7bd;
+  color: #dbe6f8;
   font-weight: 700;
 }
 
@@ -1539,7 +1539,7 @@ code {
 }
 
 .news-card.tone-border-negative {
-  border-left-color: rgba(255, 139, 154, 0.8);
+  border-left-color: rgba(240, 69, 90, 0.8);
 }
 
 .news-card.tone-border-neutral {
@@ -1575,7 +1575,7 @@ code {
 }
 
 .news-card h2 a:hover {
-  color: #ffb7bd;
+  color: #fff;
 }
 
 .news-card__summary {
@@ -1630,9 +1630,9 @@ code {
 }
 
 .tone-pill--negative {
-  border-color: rgba(255, 139, 154, 0.32);
-  background: rgba(255, 139, 154, 0.1);
-  color: #ff8b9a;
+  border-color: rgba(240, 69, 90, 0.32);
+  background: rgba(240, 69, 90, 0.1);
+  color: #f0455a;
 }
 
 .tone-pill--neutral {
@@ -1646,7 +1646,7 @@ code {
 }
 
 .tone-negative {
-  color: #ff8b9a;
+  color: #f0455a;
 }
 
 .tone-neutral {
@@ -1658,7 +1658,7 @@ code {
 }
 
 .tone-bg-negative {
-  background: linear-gradient(90deg, rgba(255, 139, 154, 0.45), #ff8b9a);
+  background: linear-gradient(90deg, rgba(240, 69, 90, 0.45), #f0455a);
 }
 
 .tone-bg-neutral {
@@ -1911,8 +1911,8 @@ code {
 
 .arena-card__score span {
   display: block;
-  color: #ff9aa5;
-  font-size: 0.62rem;
+  color: #9aa6ba;
+  font-size: 0.82rem;
   font-weight: 700;
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -2052,7 +2052,7 @@ code {
 }
 
 .spotlight--final {
-  border-color: rgba(255, 139, 154, 0.3);
+  border-color: rgba(240, 69, 90, 0.3);
 }
 
 .spotlight__top {
@@ -2469,17 +2469,18 @@ code {
 }
 
 .arena-page .bracket-tree {
-  --bracket-row: 132px;
+  --bracket-row: clamp(132px, 14vw, 152px);
 }
 
 .arena-page .pick-card {
-  height: 112px;
+  height: calc(var(--bracket-row) - 26px);
   gap: 0.13rem;
   padding: 0.42rem 0.55rem 0.36rem;
-  border-color: rgba(154, 177, 216, 0.18);
+  border-color: rgba(154, 177, 216, 0.34);
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0)),
-    #0b1524;
+    linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.01)),
+    linear-gradient(180deg, #1b2c49, #13223a);
+  box-shadow: 0 12px 26px rgba(2, 6, 14, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 .arena-page .pick-card::before {
@@ -2545,8 +2546,8 @@ code {
 }
 
 .seed--red {
-  background: rgba(255, 139, 154, 0.14);
-  color: #ffb7bd;
+  background: rgba(167, 139, 250, 0.14);
+  color: #c4b5fd;
 }
 
 .seed--unknown {
@@ -2567,7 +2568,7 @@ code {
 }
 
 .pick-meter__a {
-  background: linear-gradient(90deg, #f43b38, #ff9f9f);
+  background: linear-gradient(90deg, #d7263d, #f4c56b);
 }
 
 .pick-meter__b {
