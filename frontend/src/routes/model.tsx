@@ -72,28 +72,30 @@ function ModelPage() {
           <div className="detail-grid">
             <section className="panel">
               <h2>By round</h2>
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Round</th>
-                    <th>Games</th>
-                    <th>Correct</th>
-                    <th>Brier</th>
-                    <th>Log loss</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {summary.rounds.map((round) => (
-                    <tr key={round.roundNumber}>
-                      <td>{round.label}</td>
-                      <td>{round.games}</td>
-                      <td>{round.correct}</td>
-                      <td>{dec(round.brier)}</td>
-                      <td>{dec(round.logLoss)}</td>
+              <div className="table-wrap">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Round</th>
+                      <th>Games</th>
+                      <th>Correct</th>
+                      <th>Brier</th>
+                      <th>Log loss</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {summary.rounds.map((round) => (
+                      <tr key={round.roundNumber}>
+                        <td>{round.label}</td>
+                        <td>{round.games}</td>
+                        <td>{round.correct}</td>
+                        <td>{dec(round.brier)}</td>
+                        <td>{dec(round.logLoss)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </section>
 
             <section className="panel">
@@ -101,26 +103,28 @@ function ModelPage() {
               {summary.calibration.length === 0 ? (
                 <p className="muted small">No buckets yet.</p>
               ) : (
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Confidence</th>
-                      <th>Games</th>
-                      <th>Predicted</th>
-                      <th>Observed</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {summary.calibration.map((bucket) => (
-                      <tr key={bucket.label}>
-                        <td>{bucket.label}</td>
-                        <td>{bucket.games}</td>
-                        <td>{pct1(bucket.predicted)}</td>
-                        <td>{pct1(bucket.observed)}</td>
+                <div className="table-wrap">
+                  <table className="table">
+                    <thead>
+                      <tr>
+                        <th>Confidence</th>
+                        <th>Games</th>
+                        <th>Predicted</th>
+                        <th>Observed</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody>
+                      {summary.calibration.map((bucket) => (
+                        <tr key={bucket.label}>
+                          <td>{bucket.label}</td>
+                          <td>{bucket.games}</td>
+                          <td>{pct1(bucket.predicted)}</td>
+                          <td>{pct1(bucket.observed)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               )}
             </section>
           </div>
@@ -143,26 +147,28 @@ function RunsTable({
       {runs.length === 0 ? (
         <p className="muted small">No runs yet. Press run model in Ops.</p>
       ) : (
-        <table className="table">
-          <thead>
-            <tr>
-              <th>Started</th>
-              <th>Outcome</th>
-              <th>Version</th>
-              <th>Predictions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {runs.map((run) => (
-              <tr key={String(run.id)}>
-                <td>{ago(run.startedAt)}</td>
-                <td>{run.outcome}</td>
-                <td>{run.modelVersion}</td>
-                <td>{run.predictions}</td>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th>Started</th>
+                <th>Outcome</th>
+                <th>Version</th>
+                <th>Predictions</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {runs.map((run) => (
+                <tr key={String(run.id)}>
+                  <td>{ago(run.startedAt)}</td>
+                  <td>{run.outcome}</td>
+                  <td>{run.modelVersion}</td>
+                  <td>{run.predictions}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </section>
   )

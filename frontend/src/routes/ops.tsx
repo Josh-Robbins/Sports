@@ -183,34 +183,36 @@ function OpsPage() {
       <section className="panel">
         <h2>Jobs</h2>
         {state?.jobs.length ? (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>ID</th>
-                <th>Kind</th>
-                <th>Status</th>
-                <th>Attempts</th>
-                <th>Created</th>
-                <th className="col-error">Error</th>
-              </tr>
-            </thead>
-            <tbody>
-              {state.jobs.map((job) => (
-                <tr key={String(job.id)}>
-                  <td>{String(job.id)}</td>
-                  <td>{job.kind}</td>
-                  <td>
-                    <span className={`pill pill-${job.status === "failed" ? "live" : "scheduled"}`}>
-                      {job.status}
-                    </span>
-                  </td>
-                  <td>{job.attempts}</td>
-                  <td>{ago(job.createdAt)}</td>
-                  <td className="error-cell">{job.error}</td>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>ID</th>
+                  <th>Kind</th>
+                  <th>Status</th>
+                  <th>Attempts</th>
+                  <th>Created</th>
+                  <th className="col-error">Error</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {state.jobs.map((job) => (
+                  <tr key={String(job.id)}>
+                    <td>{String(job.id)}</td>
+                    <td>{job.kind}</td>
+                    <td>
+                      <span className={`pill pill-${job.status === "failed" ? "live" : "scheduled"}`}>
+                        {job.status}
+                      </span>
+                    </td>
+                    <td>{job.attempts}</td>
+                    <td>{ago(job.createdAt)}</td>
+                    <td className="error-cell">{job.error}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : (
           <p className="muted small">No jobs yet.</p>
         )}
@@ -220,26 +222,28 @@ function OpsPage() {
         <section className="panel">
           <h2>Runs</h2>
           {state?.runs.length ? (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Kind</th>
-                  <th>Source</th>
-                  <th>Outcome</th>
-                  <th>Started</th>
-                </tr>
-              </thead>
-              <tbody>
-                {state.runs.map((run) => (
-                  <tr key={`${run.kind}-${run.id}`}>
-                    <td>{run.kind}</td>
-                    <td>{run.source}</td>
-                    <td>{run.outcome}</td>
-                    <td>{ago(run.startedAt)}</td>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Kind</th>
+                    <th>Source</th>
+                    <th>Outcome</th>
+                    <th>Started</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {state.runs.map((run) => (
+                    <tr key={`${run.kind}-${run.id}`}>
+                      <td>{run.kind}</td>
+                      <td>{run.source}</td>
+                      <td>{run.outcome}</td>
+                      <td>{ago(run.startedAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           ) : (
             <p className="muted small">No runs recorded.</p>
           )}
@@ -248,26 +252,28 @@ function OpsPage() {
         <section className="panel">
           <h2>Sources</h2>
           {state?.sources.length ? (
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Source</th>
-                  <th>Last</th>
-                  <th>Next</th>
-                  <th>Reason</th>
-                </tr>
-              </thead>
-              <tbody>
-                {state.sources.map((source) => (
-                  <tr key={source.source}>
-                    <td>{source.source}</td>
-                    <td>{source.lastOutcome || "—"}</td>
-                    <td>{shortTime(source.nextCheckAt)}</td>
-                    <td>{source.reason}</td>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Source</th>
+                    <th>Last</th>
+                    <th>Next</th>
+                    <th>Reason</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {state.sources.map((source) => (
+                    <tr key={source.source}>
+                      <td>{source.source}</td>
+                      <td>{source.lastOutcome || "—"}</td>
+                      <td>{shortTime(source.nextCheckAt)}</td>
+                      <td>{source.reason}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           ) : (
             <p className="muted small">No source schedule.</p>
           )}
@@ -277,28 +283,30 @@ function OpsPage() {
       <section className="panel">
         <h2>Snapshots</h2>
         {state?.snapshots.length ? (
-          <table className="table">
-            <thead>
-              <tr>
-                <th>Source</th>
-                <th>Fetched</th>
-                <th>Bytes</th>
-                <th>Changed</th>
-                <th>Checksum</th>
-              </tr>
-            </thead>
-            <tbody>
-              {state.snapshots.map((snapshot) => (
-                <tr key={String(snapshot.id)}>
-                  <td>{snapshot.source}</td>
-                  <td>{ago(snapshot.fetchedAt)}</td>
-                  <td>{snapshot.bytes}</td>
-                  <td>{snapshot.changed ? "yes" : "no"}</td>
-                  <td className="mono">{snapshot.checksum.slice(0, 12)}…</td>
+          <div className="table-wrap">
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Source</th>
+                  <th>Fetched</th>
+                  <th>Bytes</th>
+                  <th>Changed</th>
+                  <th>Checksum</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {state.snapshots.map((snapshot) => (
+                  <tr key={String(snapshot.id)}>
+                    <td>{snapshot.source}</td>
+                    <td>{ago(snapshot.fetchedAt)}</td>
+                    <td>{snapshot.bytes}</td>
+                    <td>{snapshot.changed ? "yes" : "no"}</td>
+                    <td className="mono">{snapshot.checksum.slice(0, 12)}…</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         ) : (
           <p className="muted small">No snapshots yet.</p>
         )}
