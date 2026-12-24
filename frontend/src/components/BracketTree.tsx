@@ -59,6 +59,10 @@ export function BracketTree({
 
     const update = () => {
       const treeRect = tree.getBoundingClientRect()
+      // The tree stacks rounds top to bottom on small screens. The lines follow
+      // the same feeder order, drawn from the bottom of a card to the top of
+      // the next card.
+      const vertical = getComputedStyle(tree).flexDirection === "column"
       const nextPaths: ConnectorPath[] = []
 
       rounds.slice(0, -1).forEach((round, roundIndex) => {
@@ -91,12 +95,31 @@ export function BracketTree({
             }
 
             const sourceRect = sourceCard.getBoundingClientRect()
-            const xLeft = sourceRect.right - treeRect.left
-            const yLeft = sourceRect.top + sourceRect.height / 2 - treeRect.top
-            const xMid = xLeft + Math.max(12, (xRight - xLeft) / 2)
             const advancing = winnerOf ? winnerOf(sourceGame) : predictedName(sourceGame)
             const continues = advancing !== "" && participants.has(advancing)
             const id = `${round.slug}-${nextGame.bracketId}-${sourceGame.bracketId}`
+
+            if (vertical) {
+              // Stacked rounds: route each line through the left gutter so it
+              // stays visible next to the cards instead of hiding behind them.
+              const xSource = sourceRect.left - treeRect.left
+              const ySource = sourceRect.top + sourceRect.height / 2 - treeRect.top
+              const xTarget = nextRect.left - treeRect.left
+              const yTarget = nextRect.top + nextRect.height / 2 - treeRect.top
+              const lane = 6 + nextIndex * 4
+              nextPaths.push({
+                id,
+                d: continues
+                  ? `M ${xSource} ${ySource} H ${lane} V ${yTarget} H ${xTarget}`
+                  : `M ${xSource} ${ySource} H ${Math.max(2, xSource - 10)}`,
+                tone: continues ? "continue" : "ended"
+              })
+              continue
+            }
+
+            const xLeft = sourceRect.right - treeRect.left
+            const yLeft = sourceRect.top + sourceRect.height / 2 - treeRect.top
+            const xMid = xLeft + Math.max(12, (xRight - xLeft) / 2)
 
             nextPaths.push({
               id,

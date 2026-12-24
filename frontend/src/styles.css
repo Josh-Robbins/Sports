@@ -3217,34 +3217,12 @@ code {
 }
 
 @media (max-width: 1000px) {
-  .bracket-tree {
-    display: flex;
-    flex-direction: column;
-    gap: 1.1rem;
-  }
-  .bracket-col__head {
-    min-height: 0;
-  }
-  .bracket-col__body {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-  .bracket-slot {
-    width: 100%;
-    height: auto;
-    align-self: stretch;
-  }
-  .game {
-    height: auto;
-    min-height: 90px;
-  }
-  .bracket-connectors {
-    display: none;
-  }
   .bracket-shell__head {
     flex-direction: column;
     align-items: flex-start;
+  }
+  .path-track {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
@@ -3409,13 +3387,6 @@ code {
   .arena-card__score strong {
     font-size: 3.3rem;
   }
-  .region-deck {
-    scroll-snap-type: x proximity;
-  }
-  .region-tile {
-    flex: 0 0 72%;
-    scroll-snap-align: start;
-  }
   .bracket-head {
     align-items: flex-start;
   }
@@ -3467,6 +3438,52 @@ code {
   }
   .spotlight__pick {
     text-align: left;
+  }
+}
+
+@media (max-width: 640px) {
+  .region-deck {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .path-track {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bracket-tree {
+    display: flex;
+    flex-direction: column;
+    gap: 1.2rem;
+    padding-left: 22px;
+  }
+  .bracket-col__head {
+    min-height: 0;
+  }
+  .bracket-col__body {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+  }
+  .bracket-slot {
+    width: 100%;
+    height: auto;
+    align-self: stretch;
+  }
+  .arena-page .pick-card {
+    height: auto;
+    min-height: 98px;
+  }
+  .bracket-watermark {
+    font-size: 7rem;
+  }
+  .table {
+    font-size: 0.82rem;
+  }
+  .table th,
+  .table td {
+    padding: 0.4rem 0.3rem;
+  }
+  .col-error,
+  .error-cell {
+    display: none;
   }
 }
 
