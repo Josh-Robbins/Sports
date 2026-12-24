@@ -34,6 +34,7 @@ services:
     environment:
       LIVE_ENV: production
       LIVE_SESSION_KEY: ${LIVE_SESSION_KEY:?set LIVE_SESSION_KEY to a random 32-byte value}
+      LIVE_OPERATOR_PASSWORD: ${LIVE_OPERATOR_PASSWORD:?set LIVE_OPERATOR_PASSWORD}
       LIVE_DATABASE_URL: postgres://live:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/live?sslmode=disable
     depends_on:
       postgres:

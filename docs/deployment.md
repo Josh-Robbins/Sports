@@ -101,3 +101,18 @@ docker compose -f compose.yaml -f compose.local.yaml up --build --wait
 
 This binds only `127.0.0.1:8080` and uses development cookies for local HTTP.
 The VPS overlay always uses production cookies and HTTPS ingress.
+
+### 2026-12-24 — initial production cutover to ncaa-live
+
+- **Hostname and DNS:** `ncaa.covalentdesigns.com` uses the existing proxied Cloudflare A record to `65.75.201.112`. No DNS change was needed. Zone SSL mode is Full (strict), Authenticated Origin Pulls is on, and the origin certificate covers `*.covalentdesigns.com` and `covalentdesigns.com` until 2041-03-11.
+- **Release directory:** `/opt/sites/ncaa-live` (deployed source archive, not a Git worktree). The archive from local commit `8a40531` had SHA-256 `8fa6fc9b87f9439e63f12a073e7660cff41baacdb866fcbd9b2ca5248299e237`. The deployed `compose.yaml` also passes `LIVE_OPERATOR_PASSWORD` to the `seed` service, because the seed binary requires it in production.
+- **Compose project and files:** project `ncaa-live`, `/opt/sites/ncaa-live/compose.yaml` plus `/opt/sites/ncaa-live/compose.vps.yaml`.
+- **Images:** `ncaa-live-api:8a40531` (image ID `sha256:4acedf3e9e66ffb9f7361c7d8bd661fd82a7e40804ea01e0fa85002391b1b950`) and `ncaa-live-worker:8a40531` (image ID `sha256:e67ea15599b6077f4a0a3e3e0c9bc187cb70454ca53b512236fdd56212ac15ba`).
+- **Running services:** `postgres` (17-alpine, healthy), `api` (healthy, port 8080 internal only) and `worker`; the one-shot `seed` exited 0. No host ports are published.
+- **Networks:** `ncaa-live-edge` (Traefik and `api`), `ncaa-live_backend` (internal; `postgres`, `seed`, `api`, `worker`) and `ncaa-live_egress` (`worker`). `/opt/traefik/docker-compose.yml` now attaches `traefik` to `ncaa-live-edge`; the previous file is saved as `/opt/traefik/docker-compose.yml.bak.ncaa-20261224`.
+- **Secrets:** generated on the VPS and stored only in `/opt/sites/ncaa-live/.env` (mode 600, owned by `dev`).
+- **Persistent data:** volumes `ncaa-live_pgdata` and `ncaa-live_snapshots`.
+- **Cutover:** the old `official-cbb` stack was stopped; its containers and `official-cbb_official-cbb-data` volume are preserved. Its SQLite database was backed up first to `/home/dev/backups/official-cbb/official_cbb-20261224-072003.sqlite3` (SHA-256 `766d72a81b63ae9636ff093f571b302e4740622304c28eb46d41d49a91ebcfdb`).
+- **Checks performed:** HTTPS `/`, `/readyz`, `/healthz`, SPA routes, hashed asset caching, HTTP-to-HTTPS redirect, missing-asset 404, Connect-RPC `GetBoard`, `GetGame`, `GetNews`, `GetModelSummary`, `GetOpsState`, `OpenStream`, SSE `/live` with a 60-second keep-alive, operator login, wrong-password 401 and unauthenticated write 403. The worker completed three ingest runs (`ncaa-bracket`, `ncaa-stats`, `espn-news`, all outcome `updated`) and one model run (63 predictions applied). Existing sites on the shared Traefik were checked before and after the proxy reload.
+- **Rollback:** stop `ncaa-live` (`docker compose -p ncaa-live -f compose.yaml -f compose.vps.yaml stop`), start `official-cbb` (`docker compose -p official-cbb -f /home/dev/apps/official-cbb/compose.prod.yaml start`), and verify `https://ncaa.covalentdesigns.com/`. To remove the new proxy membership, restore `/opt/traefik/docker-compose.yml.bak.ncaa-20261224` and reconcile the `traefik` service. Keep the new volumes unless the rollback is permanent.
+- **Pending:** the VPS reports a reboot-required flag. Plan OS updates and a reboot for a maintenance window with backup and access checks.
