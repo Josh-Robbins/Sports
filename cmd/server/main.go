@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -45,16 +47,15 @@ func main() {
 	defer client.Close()
 
 	eventHub := hub.New(256)
-	enqueuer := &jobs.Enqueuer{Client: client, DB: sqlDB, Postgres: cfg.IsPostgres()}
+	enqueuer := &jobs.Enqueuer{Client: client, Postgres: cfg.IsPostgres()}
 	board := &store.Store{
-		Client:      client,
-		DB:          sqlDB,
-		Hub:         eventHub,
-		Log:         log,
-		Season:      cfg.Season,
-		Postgres:    cfg.IsPostgres(),
-		SnapshotDir: cfg.SnapshotDir,
-		Jobs:        enqueuer,
+		Client:   client,
+		DB:       sqlDB,
+		Hub:      eventHub,
+		Log:      log,
+		Season:   cfg.Season,
+		Postgres: cfg.IsPostgres(),
+		Jobs:     enqueuer,
 	}
 
 	if err := seed.EnsureSourceStates(ctx, client); err != nil {
@@ -73,6 +74,14 @@ func main() {
 
 	plan := scheduler.New(board, enqueuer, log)
 	go plan.Run(ctx)
+	if cfg.IsPostgres() {
+		go func() {
+			if err := board.ListenOutputs(ctx, cfg.DatabaseURL, plan.Wake); err != nil {
+				log.Error("output listener stopped", "error", err)
+				stop()
+			}
+		}()
+	}
 
 	// The outbox sweep is crash recovery only. The normal path publishes inline.
 	go func() {
@@ -108,6 +117,7 @@ func main() {
 		Handler:           router,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}
 
 	go func() {
@@ -128,8 +138,8 @@ func main() {
 }
 
 func databaseLabel(dsn string) string {
-	if len(dsn) > 40 {
-		return dsn[:40] + "..."
+	if strings.HasPrefix(dsn, "postgres://") || strings.HasPrefix(dsn, "postgresql://") {
+		return "postgres"
 	}
-	return dsn
+	return "sqlite"
 }

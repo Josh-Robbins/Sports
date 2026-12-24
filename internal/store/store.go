@@ -25,14 +25,13 @@ var regionOrder = []string{"East", "West", "South", "Midwest"}
 
 // Store owns all reads and the apply path for worker output.
 type Store struct {
-	Client      *ent.Client
-	DB          *sql.DB
-	Hub         *hub.Hub
-	Log         *slog.Logger
-	Season      int
-	Postgres    bool
-	SnapshotDir string
-	Jobs        *jobs.Enqueuer
+	Client   *ent.Client
+	DB       *sql.DB
+	Hub      *hub.Hub
+	Log      *slog.Logger
+	Season   int
+	Postgres bool
+	Jobs     *jobs.Enqueuer
 }
 
 // LatestSeason returns the newest season, or the configured default.

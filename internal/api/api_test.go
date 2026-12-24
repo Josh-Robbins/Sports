@@ -31,7 +31,7 @@ func newOpsServer(t *testing.T) (*api.OpsServer, *ent.Client) {
 		_ = sqlDB.Close()
 		_ = client.Close()
 	})
-	return &api.OpsServer{Jobs: &jobs.Enqueuer{Client: client, DB: sqlDB}}, client
+	return &api.OpsServer{Jobs: &jobs.Enqueuer{Client: client}}, client
 }
 
 // operatorContext runs a request with a valid session cookie through the auth

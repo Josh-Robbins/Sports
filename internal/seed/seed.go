@@ -7,10 +7,8 @@ import (
 	"time"
 
 	"github.com/covalentdesigns/ncaa-live/internal/ent"
-	"github.com/covalentdesigns/ncaa-live/internal/ent/game"
 	"github.com/covalentdesigns/ncaa-live/internal/ent/sourcestate"
 	"github.com/covalentdesigns/ncaa-live/internal/ent/team"
-	"github.com/covalentdesigns/ncaa-live/internal/ent/teamstat"
 	"github.com/covalentdesigns/ncaa-live/internal/ent/tournament"
 )
 
@@ -361,7 +359,7 @@ func EnsureSourceStates(ctx context.Context, client *ent.Client) error {
 		}
 		if _, err := client.SourceState.Create().
 			SetSource(source).
-			SetNextCheckAt(time.Now().Add(10 * time.Minute)).
+			SetNextCheckAt(time.Now()).
 			SetIntervalSeconds(600).
 			SetReason("tournament active").
 			Save(ctx); err != nil {
@@ -370,6 +368,3 @@ func EnsureSourceStates(ctx context.Context, client *ent.Client) error {
 	}
 	return nil
 }
-
-var _ = teamstat.FieldSeason
-var _ = game.FieldSeason

@@ -22,7 +22,7 @@ func newEnqueuer(t *testing.T) (*jobs.Enqueuer, *ent.Client) {
 		_ = sqlDB.Close()
 		_ = client.Close()
 	})
-	return &jobs.Enqueuer{Client: client, DB: sqlDB}, client
+	return &jobs.Enqueuer{Client: client}, client
 }
 
 func TestHasOpenSourceCountsOpenJobsForThatSourceOnly(t *testing.T) {
@@ -79,4 +79,39 @@ func TestHasOpenSourceCountsOpenJobsForThatSourceOnly(t *testing.T) {
 	check("ncaa-bracket", true)
 	check("ncaa-stats", false)
 	check("espn-news", false)
+
+	if _, err := enq.Enqueue(ctx, "ingest", map[string]any{"source": "all"}); err != nil {
+		t.Fatal(err)
+	}
+	check("ncaa-bracket", true)
+	check("ncaa-stats", true)
+	check("espn-news", true)
+}
+
+func TestRawSQLSharesEntTransaction(t *testing.T) {
+	ctx := context.Background()
+	_, client := newEnqueuer(t)
+	tx, err := client.Tx(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	row, err := tx.Job.Create().SetKind("ingest").Save(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, "UPDATE jobs SET status = ? WHERE id = ?", "done", row.ID); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := tx.Job.Get(ctx, row.ID)
+	if err != nil || updated.Status != "done" {
+		t.Fatalf("transaction update: %v, %v", updated, err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	count, err := client.Job.Query().Count(ctx)
+	if err != nil || count != 0 {
+		t.Fatalf("rollback leaked rows: %d, %v", count, err)
+	}
 }

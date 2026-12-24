@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import signal
 import sys
+from contextlib import closing
 
 import structlog
 
@@ -54,7 +55,7 @@ def main() -> int:
         runner.close()
 
 
-class _Stop(Exception):
+class _Stop(BaseException):
     """Raised from the signal handler to break the blocking wait."""
 
 
@@ -69,22 +70,25 @@ def daemon(runner: Runner) -> int:
     signal.signal(signal.SIGINT, handle)
     signal.signal(signal.SIGTERM, handle)
 
-    runner.recover()
+    runner.db.recover_jobs()
     log.info("worker listening", worker_id=runner.settings.worker_id)
 
     import psycopg
 
-    connection = psycopg.connect(runner.settings.database_url, autocommit=True)
+    connection = psycopg.connect(
+        runner.settings.database_url, autocommit=True, application_name="live-worker-listener"
+    )
     # Listen before the first claim: a notification that arrives while we work
     # is queued by psycopg, so there is no lost-wakeup window.
-    connection.execute("LISTEN live_jobs")
-
     try:
+        connection.execute("LISTEN live_jobs")
         while True:
             if runner.process_one():
                 continue
-            # Block with no timer and no query until the next notification.
-            next(connection.notifies(timeout=None, stop_after=1))
+            # A deadline wakes a delayed retry even when no new job arrives.
+            delay = runner.db.next_job_delay()
+            with closing(connection.notifies(timeout=delay, stop_after=1)) as notifications:
+                next(notifications, None)
     except _Stop:
         log.info("worker stopping")
     finally:

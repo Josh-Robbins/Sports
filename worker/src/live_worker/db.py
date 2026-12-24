@@ -33,6 +33,13 @@ class Database:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self._job_connection: Any = None
+
+    def release_job(self) -> None:
+        """Closing the pinned session releases its advisory lock."""
+        if self._job_connection is not None:
+            self._job_connection.close()
+            self._job_connection = None
 
     def _sql(self, sql: str) -> str:
         if self.settings.postgres:
@@ -118,10 +125,6 @@ class Database:
         del season  # Team names are global; the parameter keeps the call site clear.
         rows = self.query("SELECT name FROM teams ORDER BY name")
         return [str(row["name"]) for row in rows if row["name"]]
-
-    def season_exists(self, season: int) -> bool:
-        rows = self.query("SELECT 1 FROM tournaments WHERE season = ? LIMIT 1", (season,))
-        return bool(rows)
 
     # --- writes ----------------------------------------------------------
 
@@ -212,7 +215,7 @@ class Database:
                 fetched_at,
                 size,
                 etag,
-                1 if changed else 0,
+                changed,
             ),
         )
         rows = self.query("SELECT MAX(id) AS id FROM source_snapshots")
@@ -263,31 +266,72 @@ class Database:
     def _claim_postgres(self) -> dict[str, Any] | None:
         if psycopg is None:
             raise RuntimeError("psycopg is required for the Postgres profile")
-        with self.connect() as conn:
-            cursor = conn.cursor()
-            cursor.execute(
-                """
-                UPDATE jobs SET status = 'running', started_at = now(),
-                       attempts = attempts + 1
-                WHERE id = (
-                    SELECT id FROM jobs
+        if self._job_connection is not None:
+            raise RuntimeError("release the previous job before claiming another")
+        conn = psycopg.connect(self.settings.database_url, application_name="live-worker")
+        try:
+            with conn.transaction():
+                row = conn.execute(
+                    """
+                    SELECT id, kind, payload_json, attempts FROM jobs
                     WHERE status = 'queued' AND run_after <= now()
-                    ORDER BY id
-                    FOR UPDATE SKIP LOCKED
-                    LIMIT 1
+                    ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1
+                    """
+                ).fetchone()
+                if row is None:
+                    return None
+                if not conn.execute("SELECT pg_try_advisory_lock(%s)", (row[0],)).fetchone()[0]:
+                    return None
+                conn.execute(
+                    """
+                    UPDATE jobs SET status = 'running', started_at = now(),
+                           attempts = attempts + 1 WHERE id = %s
+                    """,
+                    (row[0],),
                 )
-                RETURNING id, kind, payload_json, attempts
-                """
-            )
-            row = cursor.fetchone()
-            if row is None:
-                return None
-            return {
+            job = {
                 "id": int(row[0]),
                 "kind": row[1],
                 "payload": json.loads(row[2] or "{}"),
-                "attempts": int(row[3]),
+                "attempts": int(row[3]) + 1,
             }
+            self._job_connection = conn
+            return job
+        finally:
+            if self._job_connection is not conn:
+                conn.close()
+
+    def next_job_delay(self) -> float | None:
+        """Wait for the next retry deadline, or indefinitely when idle."""
+        rows = self.query(
+            """
+            SELECT EXTRACT(EPOCH FROM (MIN(run_after) - now())) AS delay
+            FROM jobs WHERE status = 'queued'
+            """
+        )
+        delay = rows[0]["delay"] if rows else None
+        return max(0.05, float(delay)) if delay is not None else None
+
+    def recover_jobs(self) -> int:
+        if not self.settings.postgres:
+            return 0
+        recovered = 0
+        with self.connect() as conn:
+            rows = conn.execute("SELECT id FROM jobs WHERE status = 'running'").fetchall()
+            for (job_id,) in rows:
+                if not conn.execute("SELECT pg_try_advisory_lock(%s)", (job_id,)).fetchone()[0]:
+                    continue
+                try:
+                    recovered += conn.execute(
+                        """
+                        UPDATE jobs SET status = 'queued', started_at = NULL
+                        WHERE id = %s AND status = 'running'
+                        """,
+                        (job_id,),
+                    ).rowcount
+                finally:
+                    conn.execute("SELECT pg_advisory_unlock(%s)", (job_id,))
+        return recovered
 
     def finish_job(self, job_id: int, *, outcome: str, error: str = "") -> None:
         self.execute(

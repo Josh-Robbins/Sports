@@ -2,7 +2,6 @@ package jobs
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"fmt"
 
@@ -13,7 +12,6 @@ import (
 // Enqueuer inserts work for the Python worker and wakes it on Postgres.
 type Enqueuer struct {
 	Client   *ent.Client
-	DB       *sql.DB
 	Postgres bool
 }
 
@@ -28,7 +26,12 @@ func (e *Enqueuer) Enqueue(ctx context.Context, kind string, payload map[string]
 		encoded = string(raw)
 	}
 
-	row, err := e.Client.Job.Create().
+	tx, err := e.Client.Tx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	row, err := tx.Job.Create().
 		SetKind(kind).
 		SetPayloadJSON(encoded).
 		SetStatus("queued").
@@ -38,10 +41,12 @@ func (e *Enqueuer) Enqueue(ctx context.Context, kind string, payload map[string]
 	}
 
 	if e.Postgres {
-		if _, err := e.DB.ExecContext(ctx, `SELECT pg_notify('live_jobs', $1)`, fmt.Sprint(row.ID)); err != nil {
-			// The job row is durable; the worker's startup scan still finds it.
-			return row, nil
+		if _, err := tx.ExecContext(ctx, `SELECT pg_notify('live_jobs', $1)`, fmt.Sprint(row.ID)); err != nil {
+			return nil, fmt.Errorf("notify worker: %w", err)
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
 	}
 
 	return row, nil
@@ -76,7 +81,7 @@ func (e *Enqueuer) HasOpenSource(ctx context.Context, kind, source string) (bool
 		if jobSource == "" {
 			jobSource = "ncaa-bracket"
 		}
-		if jobSource == source {
+		if jobSource == source || jobSource == "all" {
 			return true, nil
 		}
 	}

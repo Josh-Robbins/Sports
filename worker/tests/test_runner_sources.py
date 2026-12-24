@@ -101,6 +101,26 @@ def test_ingest_without_full_skips_unchanged_feed(tmp_path: Any, monkeypatch: An
     assert db.snapshots == [("ncaa-stats", False)]
 
 
+def test_failed_output_does_not_cache_success(tmp_path: Any, monkeypatch: Any) -> None:
+    db = FakeDB()
+    runner = make_runner(tmp_path, db)
+    fetched = Fetched(url="u", body=b"{}", status_code=200, etag="new")
+    monkeypatch.setattr(runner_module, "fetch", lambda *args, **kwargs: fetched)
+    monkeypatch.setattr(runner_module, "parse_stats", lambda season, raw: [])
+
+    def fail_write(*args: Any, **kwargs: Any) -> None:
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(db, "write_output", fail_write)
+    try:
+        with pytest.raises(RuntimeError, match="database unavailable"):
+            runner.run_ingest(1, {"source": "ncaa-stats"})
+    finally:
+        runner.close()
+    assert db.snapshots == []
+    assert db.runs[-1]["outcome"] == "error"
+
+
 def test_all_source_runs_every_source(tmp_path: Any, monkeypatch: Any) -> None:
     db = FakeDB()
     runner = make_runner(tmp_path, db)

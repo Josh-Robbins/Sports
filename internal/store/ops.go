@@ -137,35 +137,24 @@ func (s *Store) Ops(ctx context.Context, operator bool) (*livev1.OpsState, error
 	return state, nil
 }
 
-// workerOnline asks Postgres for a held advisory lock from the worker session.
+// workerOnline checks the resident LISTEN session, including while it is idle.
 func (s *Store) workerOnline(ctx context.Context) bool {
 	if !s.Postgres {
 		// SQLite runs the worker one-shot, so there is no resident process.
 		return false
 	}
-	var count int
+	var online bool
 	err := s.DB.QueryRowContext(ctx, `
-		SELECT count(*)
-		FROM pg_locks l
-		JOIN pg_stat_activity a ON a.pid = l.pid
-		WHERE l.locktype = 'advisory' AND a.application_name = 'live-worker'
-	`).Scan(&count)
+		SELECT EXISTS (
+			SELECT 1 FROM pg_stat_activity
+			WHERE application_name = 'live-worker-listener' AND datname = current_database()
+		)
+	`).Scan(&online)
 	if err != nil {
 		s.Log.Warn("worker liveness query failed", "error", err)
 		return false
 	}
-	if count > 0 {
-		var worker string
-		_ = s.DB.QueryRowContext(ctx, `
-			SELECT COALESCE(a.usename, 'worker')
-			FROM pg_locks l
-			JOIN pg_stat_activity a ON a.pid = l.pid
-			WHERE l.locktype = 'advisory' AND a.application_name = 'live-worker'
-			LIMIT 1
-		`).Scan(&worker)
-		return true
-	}
-	return false
+	return online
 }
 
 func formatNillable(t *time.Time) string {

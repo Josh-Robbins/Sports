@@ -13,7 +13,6 @@ type Config struct {
 	DatabaseURL      string
 	SessionKey       string
 	OperatorPassword string
-	SnapshotDir      string
 	StaticDir        string
 	Env              string
 	Season           int
@@ -26,7 +25,6 @@ func Load() (Config, error) {
 		DatabaseURL:      env("LIVE_DATABASE_URL", "file:./data/live.db?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"),
 		SessionKey:       os.Getenv("LIVE_SESSION_KEY"),
 		OperatorPassword: os.Getenv("LIVE_OPERATOR_PASSWORD"),
-		SnapshotDir:      env("LIVE_SNAPSHOT_DIR", "./data/snapshots"),
 		StaticDir:        env("LIVE_STATIC_DIR", "./frontend/dist"),
 		Env:              env("LIVE_ENV", "development"),
 	}
@@ -47,7 +45,13 @@ func Load() (Config, error) {
 		cfg.SessionKey = "dev-only-session-key-change-me"
 	}
 
-	if cfg.Env == "production" && strings.HasPrefix(cfg.DatabaseURL, "file:") {
+	if cfg.IsProduction() && len(cfg.SessionKey) < 32 {
+		return Config{}, fmt.Errorf("LIVE_SESSION_KEY must contain at least 32 bytes in production")
+	}
+	if cfg.IsProduction() && strings.TrimSpace(cfg.OperatorPassword) == "" {
+		return Config{}, fmt.Errorf("LIVE_OPERATOR_PASSWORD is required in production")
+	}
+	if cfg.IsProduction() && !cfg.IsPostgres() {
 		return Config{}, fmt.Errorf("production needs LIVE_DATABASE_URL with a postgres:// URL")
 	}
 

@@ -9,11 +9,13 @@ import (
 
 	"github.com/covalentdesigns/ncaa-live/internal/config"
 	"github.com/covalentdesigns/ncaa-live/internal/db"
+	"github.com/covalentdesigns/ncaa-live/internal/jobs"
 	"github.com/covalentdesigns/ncaa-live/internal/seed"
 )
 
 func main() {
 	season := flag.Int("season", 2026, "season to seed")
+	demo := flag.Bool("demo", false, "include sample bracket data for local development")
 	queueModel := flag.Bool("model", false, "queue a model job after seeding")
 	flag.Parse()
 
@@ -32,9 +34,15 @@ func main() {
 	}
 	defer client.Close()
 
-	if err := seed.Ensure(ctx, client, *season); err != nil {
-		log.Error("seed", "error", err)
-		os.Exit(1)
+	if *demo {
+		if cfg.IsProduction() {
+			log.Error("sample data is disabled in production")
+			os.Exit(1)
+		}
+		if err := seed.Ensure(ctx, client, *season); err != nil {
+			log.Error("seed", "error", err)
+			os.Exit(1)
+		}
 	}
 	if err := seed.EnsureSourceStates(ctx, client); err != nil {
 		log.Error("seed source states", "error", err)
@@ -42,7 +50,8 @@ func main() {
 	}
 
 	if *queueModel {
-		if _, err := client.Job.Create().SetKind("model").SetPayloadJSON(fmt.Sprintf(`{"season":%d}`, *season)).Save(ctx); err != nil {
+		enqueuer := &jobs.Enqueuer{Client: client, Postgres: cfg.IsPostgres()}
+		if _, err := enqueuer.Enqueue(ctx, "model", map[string]any{"season": *season}); err != nil {
 			log.Error("queue model", "error", err)
 			os.Exit(1)
 		}

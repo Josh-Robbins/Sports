@@ -1,7 +1,6 @@
 package sse
 
 import (
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -120,5 +119,3 @@ func writeResync(w http.ResponseWriter) error {
 	_, err = fmt.Fprintf(w, "event: live\ndata: %s\n\n", raw)
 	return err
 }
-
-var _ = json.Marshal

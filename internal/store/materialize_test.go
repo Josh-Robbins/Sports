@@ -49,7 +49,7 @@ func newTestStore(t *testing.T) (*store.Store, *ent.Client, int) {
 		Log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Season:   season,
 		Postgres: false,
-		Jobs:     &jobs.Enqueuer{Client: client, DB: sqlDB},
+		Jobs:     &jobs.Enqueuer{Client: client},
 	}
 	return st, client, season
 }

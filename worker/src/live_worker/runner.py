@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import time
 from typing import Any
 
 import httpx
@@ -46,7 +45,10 @@ class Runner:
         job = self.db.claim_job()
         if job is None:
             return False
-        self.run_job(job)
+        try:
+            self.run_job(job)
+        finally:
+            self.db.release_job()
         return True
 
     def run_job(self, job: dict[str, Any]) -> None:
@@ -190,7 +192,6 @@ class Runner:
             raise SourceError("stats feed did not return JSON") from error
 
         stats = parse_stats(season, raw)
-        self._record_snapshot("ncaa-stats", fetched, changed=True)
 
         output = StatsPayload(
             season=season,
@@ -199,6 +200,7 @@ class Runner:
             team_stats=stats,
         )
         self.db.write_output(job_id, "stats", season, output.model_dump(mode="json"))
+        self._record_snapshot("ncaa-stats", fetched, changed=True)
         return {"detail": f"{len(stats)} team stat rows"}
 
     def _ingest_bracket(
@@ -219,11 +221,11 @@ class Runner:
 
         payload = json.loads(fetched.body)
         bracket = parse_bracket(season, season - 1, payload)
-        self._record_snapshot("ncaa-bracket", fetched, changed=True)
 
         body = payload_to_dict(bracket)
         output = {"schema_version": 1, "kind": "bracket", **body}
         self.db.write_output(job_id, "bracket", season, output)
+        self._record_snapshot("ncaa-bracket", fetched, changed=True)
         return {"detail": f"{len(bracket.games)} games"}
 
     def _ingest_news(
@@ -250,13 +252,13 @@ class Runner:
             raise SourceError("news feed did not return JSON") from error
 
         items = parse_news(raw, self.db.load_team_names(season))
-        self._record_snapshot("espn-news", fetched, changed=True)
         output = NewsPayload(
             season=season,
             generated_at=started,
             items=items,
         )
         self.db.write_output(job_id, "news", season, output.model_dump(mode="json"))
+        self._record_snapshot("espn-news", fetched, changed=True)
         return {"detail": f"{len(items)} headlines"}
 
     def run_news_once(self, season: int) -> None:
@@ -299,29 +301,3 @@ class Runner:
             etag=fetched.etag,
             changed=changed,
         )
-
-    # --- Postgres recovery ----------------------------------------------
-
-    def recover(self) -> int:
-        """Requeue jobs whose worker died. The advisory lock is the liveness check."""
-        if not self.settings.postgres:
-            return 0
-        rows = self.db.query("SELECT id FROM jobs WHERE status = 'running'")
-        recovered = 0
-        for row in rows:
-            job_id = int(row["id"])
-            locked = self.db.query("SELECT pg_try_advisory_lock(?) AS ok", (job_id,))
-            if not locked or not locked[0]["ok"]:
-                continue
-            self.db.execute(
-                "UPDATE jobs SET status = 'queued', started_at = NULL WHERE id = ?",
-                (job_id,),
-            )
-            self.db.execute("SELECT pg_advisory_unlock(?)", (job_id,))
-            recovered += 1
-            log.warn("requeued orphaned job", job_id=job_id)
-        return recovered
-
-
-def sleep(seconds: float) -> None:
-    time.sleep(seconds)

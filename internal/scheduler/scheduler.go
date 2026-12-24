@@ -75,7 +75,10 @@ func (s *Scheduler) tick(ctx context.Context) time.Duration {
 
 		next := row.NextCheckAt
 		if row.Reason != reason || row.IntervalSeconds != int(interval.Seconds()) {
-			next = now.Add(interval)
+			// Do not postpone an overdue fetch, including the first startup ingest.
+			if candidate := now.Add(interval); next.After(candidate) {
+				next = candidate
+			}
 			if _, err := s.Store.Client.SourceState.UpdateOneID(row.ID).
 				SetNextCheckAt(next).
 				SetIntervalSeconds(int(interval.Seconds())).
