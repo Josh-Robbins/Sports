@@ -1,31 +1,43 @@
-# The frontend needs the generated TypeScript in frontend/src/gen.
-# Run `buf generate` before `docker compose build` on a clean checkout.
-FROM node:22-bookworm-slim AS web
-WORKDIR /web
+FROM node:22-bookworm-slim AS web-deps
+WORKDIR /src/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY frontend/ ./
-RUN npm run build
 
-FROM golang:1.26-bookworm AS build
+# Clean checkouts generate both contracts without host tools or cached output.
+FROM golang:1.26.7-bookworm AS generate
+WORKDIR /src
+RUN go install github.com/bufbuild/buf/cmd/buf@v1.47.2 \
+ && go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12 \
+ && go install connectrpc.com/connect/cmd/protoc-gen-connect-go@v1.21.1
+COPY --from=web-deps /usr/local/bin/node /usr/local/bin/node
+COPY --from=web-deps /src/frontend/node_modules /src/frontend/node_modules
+COPY buf.yaml buf.gen.yaml ./
+COPY proto ./proto
+RUN buf generate
+
+FROM web-deps AS web
+COPY frontend/ ./
+COPY --from=generate /src/frontend/src/gen ./src/gen
+RUN npm run check
+
+FROM golang:1.26.7-bookworm AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY . .
+COPY cmd ./cmd
+COPY internal ./internal
+COPY --from=generate /src/gen ./gen
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api ./cmd/server \
- && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/seed ./cmd/seed
+ && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/seed ./cmd/seed \
+ && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/healthcheck ./cmd/healthcheck
 
 FROM gcr.io/distroless/static-debian12:nonroot
 WORKDIR /app
-COPY --from=build /out/api /app/api
-COPY --from=build /out/seed /app/seed
-COPY --from=web /web/dist /app/frontend/dist
-
+COPY --from=build /out/ /app/
+COPY --from=web /src/frontend/dist /app/frontend/dist
 ENV LIVE_ADDR=0.0.0.0:8080 \
     LIVE_STATIC_DIR=/app/frontend/dist \
-    LIVE_ENV=production \
-    LIVE_SNAPSHOT_DIR=/tmp/snapshots
-
+    LIVE_ENV=production
 EXPOSE 8080
 USER nonroot:nonroot
 ENTRYPOINT ["/app/api"]

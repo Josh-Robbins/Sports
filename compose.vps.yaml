@@ -1,0 +1,23 @@
+# Merge with compose.yaml after preparing the dedicated Traefik edge network.
+services:
+  api:
+    networks: [backend, edge]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: ${LIVE_EDGE_NETWORK:-ncaa-live-edge}
+      traefik.http.routers.ncaa-live-http.rule: Host(`${LIVE_HOST:?set LIVE_HOST}`)
+      traefik.http.routers.ncaa-live-http.entrypoints: web
+      traefik.http.routers.ncaa-live-http.middlewares: redirect-to-https@file
+      traefik.http.routers.ncaa-live-http.service: ncaa-live
+      traefik.http.routers.ncaa-live-https.rule: Host(`${LIVE_HOST:?set LIVE_HOST}`)
+      traefik.http.routers.ncaa-live-https.entrypoints: websecure
+      traefik.http.routers.ncaa-live-https.tls: "true"
+      traefik.http.routers.ncaa-live-https.tls.options: cloudflare-aop@file
+      traefik.http.routers.ncaa-live-https.service: ncaa-live
+      traefik.http.services.ncaa-live.loadbalancer.server.port: "8080"
+      traefik.http.services.ncaa-live.loadbalancer.responseforwarding.flushinterval: "-1ms"
+
+networks:
+  edge:
+    external: true
+    name: ${LIVE_EDGE_NETWORK:-ncaa-live-edge}

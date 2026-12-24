@@ -2,6 +2,16 @@
 .gitignore
 data
 legacy
+docs
+AI
+Live [Framework]
+VPS_AI_OPERATIONS_GUIDE.md
+.freebuff
+.github
+.tools
+gen
+frontend/src/gen
+frontend/src/routeTree.gen.ts
 tmp-*
 frontend/node_modules
 frontend/dist
@@ -12,5 +22,10 @@ worker/data
 **/__pycache__
 **/*.pyc
 **/*.db
+**/.pytest_cache
+**/.ruff_cache
+**/*.egg-info
+**/*.pem
+**/*.key
 .env
 .env.*

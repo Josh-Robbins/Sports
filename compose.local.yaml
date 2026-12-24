@@ -1,0 +1,7 @@
+# Local Docker testing only. Production uses compose.vps.yaml.
+services:
+  api:
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      LIVE_ENV: development

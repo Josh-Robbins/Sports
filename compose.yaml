@@ -1,11 +1,17 @@
 name: ncaa-live
 
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: live
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-live}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set a hexadecimal POSTGRES_PASSWORD}
       POSTGRES_DB: live
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -14,34 +20,54 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    restart: unless-stopped
+    logging: *logging
+    networks: [backend]
 
   seed:
+    image: ncaa-live-api:${LIVE_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile.api
     entrypoint: ["/app/seed"]
     command: ["-season", "${LIVE_SEASON:-2026}"]
     environment:
-      LIVE_DATABASE_URL: postgres://live:${POSTGRES_PASSWORD:-live}@postgres:5432/live?sslmode=disable
+      LIVE_ENV: production
+      LIVE_SESSION_KEY: ${LIVE_SESSION_KEY:?set LIVE_SESSION_KEY to a random 32-byte value}
+      LIVE_DATABASE_URL: postgres://live:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/live?sslmode=disable
     depends_on:
       postgres:
         condition: service_healthy
     restart: "no"
+    networks: [backend]
+    logging: *logging
 
   api:
+    image: ncaa-live-api:${LIVE_IMAGE_TAG:-local}
     build:
       context: .
       dockerfile: Dockerfile.api
     environment:
       LIVE_ENV: production
       LIVE_ADDR: 0.0.0.0:8080
-      LIVE_DATABASE_URL: postgres://live:${POSTGRES_PASSWORD:-live}@postgres:5432/live?sslmode=disable
+      LIVE_DATABASE_URL: postgres://live:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/live?sslmode=disable
       LIVE_SESSION_KEY: ${LIVE_SESSION_KEY:?set LIVE_SESSION_KEY to a random 32-byte value}
-      LIVE_OPERATOR_PASSWORD: ${LIVE_OPERATOR_PASSWORD:-}
+      LIVE_OPERATOR_PASSWORD: ${LIVE_OPERATOR_PASSWORD:?set LIVE_OPERATOR_PASSWORD}
       LIVE_SEASON: ${LIVE_SEASON:-2026}
       LIVE_STATIC_DIR: /app/frontend/dist
-    ports:
-      - "8080:8080"
+    expose: ["8080"]
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "/app/healthcheck"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    networks: [backend]
+    logging: *logging
     depends_on:
       postgres:
         condition: service_healthy
@@ -50,17 +76,34 @@ services:
     restart: unless-stopped
 
   worker:
+    image: ncaa-live-worker:${LIVE_IMAGE_TAG:-local}
     build:
       context: ./worker
       dockerfile: Dockerfile
     environment:
-      LIVE_DATABASE_URL: postgres://live:${POSTGRES_PASSWORD:-live}@postgres:5432/live?sslmode=disable
+      LIVE_DATABASE_URL: postgres://live:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/live?sslmode=disable
       LIVE_SEASON: ${LIVE_SEASON:-2026}
       LIVE_WORKER_ID: worker-1
+    volumes:
+      - snapshots:/app/data/snapshots
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [backend, egress]
+    logging: *logging
     depends_on:
       postgres:
         condition: service_healthy
+      seed:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:
   pgdata:
+  snapshots:
+
+networks:
+  backend:
+    internal: true
+  egress:
