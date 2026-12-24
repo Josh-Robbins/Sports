@@ -18,6 +18,7 @@ import (
 	"github.com/covalentdesigns/ncaa-live/internal/db"
 	"github.com/covalentdesigns/ncaa-live/internal/hub"
 	"github.com/covalentdesigns/ncaa-live/internal/jobs"
+	"github.com/covalentdesigns/ncaa-live/internal/ratelimit"
 	"github.com/covalentdesigns/ncaa-live/internal/scheduler"
 	"github.com/covalentdesigns/ncaa-live/internal/seed"
 	"github.com/covalentdesigns/ncaa-live/internal/server"
@@ -69,6 +70,12 @@ func main() {
 	}
 
 	sessions := auth.New(cfg.SessionKey, cfg.OperatorPassword, cfg.IsProduction())
+	authLimiter := ratelimit.New(ratelimit.Policy{
+		Failures: 5,
+		Window:   15 * time.Minute,
+		Block:    5 * time.Minute,
+		MaxKeys:  10000,
+	})
 	registry := streams.New()
 	streamHandler := sse.New(eventHub, registry, log)
 
@@ -104,7 +111,7 @@ func main() {
 	router := server.New(
 		&api.BoardServer{Store: board},
 		&api.OpsServer{Store: board, Jobs: enqueuer},
-		&api.AuthServer{Auth: sessions, Store: board},
+		&api.AuthServer{Auth: sessions, Store: board, Limiter: authLimiter},
 		&api.ControlServer{Hub: eventHub, Streams: registry},
 		sessions,
 		streamHandler,

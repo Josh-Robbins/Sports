@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/covalentdesigns/ncaa-live/internal/ent"
 	"github.com/covalentdesigns/ncaa-live/internal/ent/user"
 	"github.com/covalentdesigns/ncaa-live/internal/hub"
+	"github.com/covalentdesigns/ncaa-live/internal/ratelimit"
 	"github.com/covalentdesigns/ncaa-live/internal/store"
 	"github.com/covalentdesigns/ncaa-live/internal/streams"
 
@@ -37,7 +39,13 @@ func newAuthServers(t *testing.T) (*api.AuthServer, *api.BoardServer, *api.Contr
 	})
 	manager := auth.New("test-key", "operator-secret", false)
 	boardStore := &store.Store{Client: client, DB: sqlDB}
-	return &api.AuthServer{Auth: manager, Store: boardStore},
+	limiter := ratelimit.New(ratelimit.Policy{
+		Failures: 5,
+		Window:   15 * time.Minute,
+		Block:    5 * time.Minute,
+		MaxKeys:  1000,
+	})
+	return &api.AuthServer{Auth: manager, Store: boardStore, Limiter: limiter},
 		&api.BoardServer{Store: boardStore},
 		&api.ControlServer{Hub: hub.New(8), Streams: streams.New()},
 		client,

@@ -14,6 +14,7 @@ import (
 
 	"github.com/covalentdesigns/ncaa-live/internal/api"
 	"github.com/covalentdesigns/ncaa-live/internal/auth"
+	"github.com/covalentdesigns/ncaa-live/internal/ratelimit"
 	"github.com/covalentdesigns/ncaa-live/internal/sse"
 
 	livev1connect "github.com/covalentdesigns/ncaa-live/gen/go/live/v1/livev1connect"
@@ -34,6 +35,7 @@ func New(
 
 	r.Use(middleware.RequestID)
 	r.Use(middleware.RealIP)
+	r.Use(ratelimit.Middleware)
 	r.Use(middleware.Recoverer)
 	r.Use(requestLogger(log))
 	r.Use(securityHeaders)

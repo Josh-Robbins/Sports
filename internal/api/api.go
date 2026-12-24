@@ -11,6 +11,7 @@ import (
 	"github.com/covalentdesigns/ncaa-live/internal/ent"
 	"github.com/covalentdesigns/ncaa-live/internal/hub"
 	"github.com/covalentdesigns/ncaa-live/internal/jobs"
+	"github.com/covalentdesigns/ncaa-live/internal/ratelimit"
 	"github.com/covalentdesigns/ncaa-live/internal/store"
 	"github.com/covalentdesigns/ncaa-live/internal/streams"
 
@@ -160,8 +161,9 @@ func (s *OpsServer) requireOperator(ctx context.Context, header interface{ Get(s
 
 // AuthServer owns operator and visitor sessions.
 type AuthServer struct {
-	Auth  *auth.Manager
-	Store *store.Store
+	Auth    *auth.Manager
+	Store   *store.Store
+	Limiter *ratelimit.Limiter
 }
 
 // GetSession reports whether the caller is signed in.
@@ -182,12 +184,18 @@ func (s *AuthServer) Login(ctx context.Context, req *connect.Request[livev1.Logi
 	if req.Header().Get(auth.HeaderName) != "1" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("missing request header"))
 	}
+	limitKey := operatorLimitKey(ctx)
+	if err := s.requireNotBlocked(limitKey); err != nil {
+		return nil, err
+	}
 	if !s.Auth.Enabled() {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("operator login is not configured"))
 	}
 	if !s.Auth.CheckPassword(req.Msg.Password) {
+		s.recordFailure(limitKey)
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("wrong password"))
 	}
+	s.resetFailures(limitKey)
 	token, expires := s.Auth.IssueOperator()
 	resp := connect.NewResponse(&livev1.LoginResponse{
 		Session: &livev1.Session{
@@ -208,15 +216,22 @@ func (s *AuthServer) Register(ctx context.Context, req *connect.Request[livev1.R
 	if s.Store == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("account storage is not available"))
 	}
+	limitKey := registerLimitKey(ctx)
+	if err := s.requireNotBlocked(limitKey); err != nil {
+		return nil, err
+	}
 	email, err := auth.NormalizeEmail(req.Msg.Email)
 	if err != nil {
+		s.recordFailure(limitKey)
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	name, err := auth.CleanDisplayName(req.Msg.Name, email)
 	if err != nil {
+		s.recordFailure(limitKey)
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	if err := auth.ValidatePassword(req.Msg.Password); err != nil {
+		s.recordFailure(limitKey)
 		return nil, connect.NewError(connect.CodeInvalidArgument, err)
 	}
 	hash, err := auth.HashPassword(req.Msg.Password)
@@ -226,10 +241,12 @@ func (s *AuthServer) Register(ctx context.Context, req *connect.Request[livev1.R
 	row, err := s.Store.CreateUser(ctx, email, name, hash)
 	if err != nil {
 		if errors.Is(err, store.ErrEmailTaken) {
+			s.recordFailure(limitKey)
 			return nil, connect.NewError(connect.CodeAlreadyExists, errors.New("email is already registered"))
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
+	s.resetFailures(limitKey)
 	token, expires := s.Auth.IssueUser(int64(row.ID), row.Email, row.Name)
 	resp := connect.NewResponse(&livev1.RegisterResponse{Session: sessionForUser(row, expires)})
 	resp.Header().Set("Set-Cookie", s.Auth.Cookie(token, expires).String())
@@ -245,23 +262,38 @@ func (s *AuthServer) SignIn(ctx context.Context, req *connect.Request[livev1.Sig
 	if s.Store == nil {
 		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("account storage is not available"))
 	}
+	ipKey := signInIPLimitKey(ctx)
 	email, emailErr := auth.NormalizeEmail(req.Msg.Email)
+	userKey := ""
+	if emailErr == nil {
+		userKey = signInUserLimitKey(email)
+	}
+	if err := s.requireNotBlocked(ipKey, userKey); err != nil {
+		return nil, err
+	}
 	wrong := connect.NewError(connect.CodeUnauthenticated, errors.New("wrong email or password"))
+	fail := func() {
+		s.recordFailure(ipKey, userKey)
+	}
 	if emailErr != nil || req.Msg.Password == "" {
 		auth.DummyPasswordCheck(req.Msg.Password)
+		fail()
 		return nil, wrong
 	}
 	row, err := s.Store.UserByEmail(ctx, email)
 	if err != nil {
 		if errors.Is(err, store.ErrUserNotFound) {
 			auth.DummyPasswordCheck(req.Msg.Password)
+			fail()
 			return nil, wrong
 		}
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
 	if !auth.CheckPasswordHash(row.PasswordHash, req.Msg.Password) {
+		fail()
 		return nil, wrong
 	}
+	s.resetFailures(ipKey, userKey)
 	token, expires := s.Auth.IssueUser(int64(row.ID), row.Email, row.Name)
 	resp := connect.NewResponse(&livev1.SignInResponse{Session: sessionForUser(row, expires)})
 	resp.Header().Set("Set-Cookie", s.Auth.Cookie(token, expires).String())
