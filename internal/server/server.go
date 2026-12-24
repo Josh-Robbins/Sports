@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -41,6 +42,20 @@ func New(
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	})
+	r.Get("/readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := board.Store.DB.PingContext(ctx); err != nil {
+			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if _, err := os.Stat(filepath.Join(staticDir, "index.html")); err != nil {
+			http.Error(w, "frontend unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"ready"}`))
 	})
 
 	boardPath, boardHandler := livev1connect.NewBoardServiceHandler(board)
@@ -86,7 +101,7 @@ func securityHeaders(next http.Handler) http.Handler {
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
-		if strings.HasPrefix(r.URL.Path, "/rpc") || strings.HasPrefix(r.URL.Path, "/live") || strings.HasPrefix(r.URL.Path, "/healthz") {
+		if strings.HasPrefix(r.URL.Path, "/rpc") || strings.HasPrefix(r.URL.Path, "/live") || strings.HasPrefix(r.URL.Path, "/healthz") || r.URL.Path == "/readyz" {
 			w.Header().Set("Cache-Control", "no-store")
 		}
 		w.Header().Set("Content-Security-Policy",
@@ -107,9 +122,18 @@ func spaHandler(staticDir string) http.HandlerFunc {
 		if clean != "." && !strings.HasPrefix(clean, "..") {
 			candidate := filepath.Join(staticDir, clean)
 			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				if strings.HasPrefix(r.URL.Path, "/assets/") {
+					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				} else {
+					w.Header().Set("Cache-Control", "no-cache")
+				}
 				http.ServeFile(w, r, candidate)
 				return
 			}
+		}
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			http.NotFound(w, r)
+			return
 		}
 
 		index := filepath.Join(staticDir, "index.html")
@@ -117,6 +141,7 @@ func spaHandler(staticDir string) http.HandlerFunc {
 			http.Error(w, "frontend is not built yet", http.StatusServiceUnavailable)
 			return
 		}
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFile(w, r, index)
 	}
 }
