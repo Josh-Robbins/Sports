@@ -1,8 +1,9 @@
 # NCAA Live
 
-An event-driven NCAA bracket board. A Go server owns the schema, API, schedule and
-browser stream. A Python worker fetches sources, computes projections and scores
-headline tone. React renders the board and saves each visitor's bracket locally.
+An event-driven NCAA bracket board. A Go server owns the schema, API, schedule,
+account sessions and browser stream. A Python worker fetches sources, computes
+projections and scores headline tone. React renders the front page, the board and
+each visitor's bracket.
 
 ## Local development
 
@@ -38,14 +39,23 @@ Production Postgres applies outputs automatically through notifications.
 
 ## What a visitor can do
 
-- **Command center** — one page for the board and the personal bracket. A hero card, a live or
-  next-game spotlight, a region deck, a pickable bracket tree, a champion road and a
-  probability lab.
-  The old `/bracket` URL redirects here with its region search intact.
-- **Your bracket** — pick every game in a 63-game bracket. It is stored in this browser under
-  `live.bracket.<season>`; there is no visitor account. The first visit starts from the
-  model's picks. A pick scores 1, 2, 4, 8, 16 or 32 points by round, but only if it was saved
-  before tip-off. Past picks that missed the cutoff stay visible and say `Not scored`.
+- **Front page and account** — `/` shows a public splash page that explains the board, the
+  bracket, the probability lab, the model and the news feed. Visitors create an account at
+  `/register` or sign in at `/login`. Accounts live in the same database as the rest of the
+  app, with bcrypt password hashes and a signed 12-hour HttpOnly session cookie. The board,
+  news, model, game pages and live stream require a session. The operator surface stays
+  separate with its own password. Failed sign-in, registration and operator login attempts
+  are limited in process memory: five failures in 15 minutes block that IP or account for
+  five minutes.
+- **Command center** — `/board` is one page for the board and the personal bracket. A hero
+  card, a live or next-game spotlight, a region deck, a pickable bracket tree, a champion road
+  and a probability lab. The old `/bracket` URL redirects here with its region search intact.
+- **Your bracket** — pick every game in a 63-game bracket. Picks save to the account in the
+  database (`user_brackets`) and follow the user across devices. This browser keeps a copy under
+  `live.bracket.user.<userId>.<season>` as a fallback when the server is unreachable; operator
+  sessions keep the bracket in the browser only. The first visit starts from the model's picks.
+  A pick scores 1, 2, 4, 8, 16 or 32 points by round, but only if it was saved before tip-off.
+  Past picks that missed the cutoff stay visible and say `Not scored`.
 - **Probability test** — 10,000 local simulations with the same team strengths and model
   constants as the worker. It shows title probability, an expected score, a middle 80% range
   and the chance of a perfect saved path. This is a what-if, not betting.
@@ -141,7 +151,9 @@ Ent code is committed; protobuf and router outputs are generated and ignored.
 - SQLite has no Postgres notifications or advisory locks and is for development.
 - NCAA adapters depend on upstream page/query shapes; source failures appear in
   `/ops`. Successful container health is not proof of successful source ingestion.
-- Visitor brackets stay in their browser and do not sync across devices.
+- Bracket sync writes the browser copy first and retries the server on the next edit or visit;
+  it does not merge two devices that edited the same bracket at the same time. Accounts have no
+  email verification or password reset flow yet.
 - Metrics grade only predictions saved before tip-off. News tone is a word-list
   score of headlines and summaries, not a fan poll or a locker-room report.
 - Source history has no automatic retention policy; monitor disk use and archive

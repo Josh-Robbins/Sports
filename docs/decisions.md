@@ -102,24 +102,27 @@ with `projected = true`. This keeps the source as the only authority for officia
 *Rejected:* per-game upserts. They leave stale games behind when the source changes its
 bracket shape, and the revision would need a separate reconciliation pass.
 
-## 12. Operator auth is a signed cookie plus a custom header
+## 12. Sessions are signed cookies plus a custom header
 
-A public board needs no login. Refresh and model runs need an operator: password → signed
-HMAC cookie (12 h, HttpOnly, SameSite=Lax, Secure in production). Mutating RPCs also require
-`X-Live-Request: 1`, which a cross-site form cannot set.
+Board, news, model, game pages and the live stream need a visitor session. Refresh and model
+runs need an operator session: password → signed HMAC cookie (12 h, HttpOnly, SameSite=Lax,
+Secure in production). State-changing RPCs also require `X-Live-Request: 1`, which a cross-site
+form cannot set. The operator session stays separate from visitor accounts.
 
-*Rejected:* OAuth or a full identity provider for a one-operator tool, and a bearer token in
+*Rejected:* OAuth or a full identity provider for this app, and a bearer token in
 localStorage.
 
-## 13. The visitor's bracket is device-local
+## 13. The visitor's bracket is saved per account with a browser fallback
 
-The bracket builder has no account, no server table and no share link. It is a
-`localStorage` value seeded once from the model's picks. The browser resolves later games from
-the visitor's winners and scores only picks saved before tip-off.
+A visitor account's picks live in `user_brackets` (one row per user and season) as a JSON map,
+which matches the browser's `StoredBracket` picks. The browser keeps the same picks under
+`live.bracket.user.<userId>.<season>` first, so an offline edit or failed save is never lost.
+An unsynced local copy wins over the server copy at load; a clean browser copy yields to the
+server. Operator sessions have no account row and stay browser-only. Later games are resolved
+from the visitor's winners and only picks saved before tip-off score.
 
-*Rejected:* adding visitor accounts. The brief limits accounts to the operator, and a bracket
-is not worth a sign-in, a password reset and a privacy policy. The cost is that a bracket does
-not follow the visitor to another device; the page says so.
+*Rejected:* merging two devices pick by pick. Last-write-wins with a clear unsynced flag is
+small, predictable, and keeps the browser copy as the fallback.
 
 ## 14. The board and the bracket are one command center
 
@@ -141,3 +144,27 @@ page reads it on open or on Refresh.
 *Rejected:* a social-media firehose and a fan-sentiment claim. The free Webz.io feed needs a
 token, and a word-list score cannot hear a crowd, a coach or a locker room. Labeling it
 honestly is better than inventing a mood index.
+
+## 16. Visitor accounts share the existing database
+
+The splash page is public. Registration and sign-in use the existing Ent client, so accounts
+work on both SQLite and Postgres with no extra service. The `users` table stores email,
+display name, a bcrypt hash marked sensitive, and timestamps. Sign-in returns the same error
+for a missing email and a wrong password, spends one bcrypt comparison on unknown emails, and
+sets the same signed cookie used by the operator. Bracket RPCs check the visitor session's
+user id, so an account can read and write only its own bracket. Email verification, password
+reset and account recovery are not built yet.
+
+*Rejected:* an external identity provider and a separate account database. Both add a service
+and secrets for a feature that one table and a cookie already cover.
+
+## 17. Auth failures are limited in process memory
+
+Sign-in, registration and operator login count failures per client IP, and sign-in also
+counts per account email. Five failures in 15 minutes block the key for 5 minutes and return
+`ResourceExhausted` with a retry time. A successful attempt clears the keys. The key map is
+bounded and works in the single API replica the app already requires.
+
+*Rejected:* Redis or another shared store (a new service for one replica), and locking a whole
+account globally after failures from one IP. The per-IP key catches repeated attempts with
+other emails; the per-account key catches attempts from other IPs.
