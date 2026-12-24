@@ -12,6 +12,11 @@
 # Local data and secrets
 /data/
 .env
+.env.*
+!.env.example
+/.tools/
+/VPS_AI_OPERATIONS_GUIDE.md
+/legacy/
 *.local
 
 # Python

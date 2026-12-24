@@ -1,5 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Bracket icon">
-  <rect width="64" height="64" rx="14" fill="#0f6d62"/>
-  <path d="M16 18h14v8H16zm0 20h14v8H16zm18-10h14v8H34z" fill="#f8f4ec"/>
-  <path d="M30 22h8v4h-8zm-4 16h12v4H26zm12-10h10v4H38z" fill="#d8efe7"/>
-</svg>
