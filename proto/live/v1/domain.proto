@@ -201,4 +201,13 @@ message Session {
   bool operator = 1;
   string expires_at = 2;
   string name = 3;
+  string email = 4;
+  int64 user_id = 5;
+}
+
+// UserBracket is the signed-in account's saved picks for one season.
+message UserBracket {
+  int32 season = 1;
+  string picks_json = 2;
+  string updated_at = 3;
 }

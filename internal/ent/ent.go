@@ -26,6 +26,8 @@ import (
 	"github.com/covalentdesigns/ncaa-live/internal/ent/team"
 	"github.com/covalentdesigns/ncaa-live/internal/ent/teamstat"
 	"github.com/covalentdesigns/ncaa-live/internal/ent/tournament"
+	"github.com/covalentdesigns/ncaa-live/internal/ent/user"
+	"github.com/covalentdesigns/ncaa-live/internal/ent/userbracket"
 )
 
 // ent aliases to avoid import conflicts in user's code.
@@ -100,6 +102,8 @@ func checkColumn(t, c string) error {
 			team.Table:           team.ValidColumn,
 			teamstat.Table:       teamstat.ValidColumn,
 			tournament.Table:     tournament.ValidColumn,
+			user.Table:           user.ValidColumn,
+			userbracket.Table:    userbracket.ValidColumn,
 		})
 	})
 	return columnCheck(t, c)

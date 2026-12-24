@@ -9,6 +9,6 @@ export const Route = createFileRoute("/bracket")({
     region: typeof search.region === "string" ? search.region : undefined
   }),
   beforeLoad: ({ search }) => {
-    throw redirect({ to: "/", search: { region: search.region } })
+    throw redirect({ to: "/board", search: { region: search.region } })
   }
 })

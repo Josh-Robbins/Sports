@@ -47,3 +47,9 @@ type TeamStat func(*sql.Selector)
 
 // Tournament is the predicate function for tournament builders.
 type Tournament func(*sql.Selector)
+
+// User is the predicate function for user builders.
+type User func(*sql.Selector)
+
+// UserBracket is the predicate function for userbracket builders.
+type UserBracket func(*sql.Selector)

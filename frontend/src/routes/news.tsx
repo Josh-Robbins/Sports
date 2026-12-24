@@ -2,11 +2,17 @@ import { createFileRoute } from "@tanstack/react-router"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useMemo, useState } from "react"
 
+import { SessionExpired } from "../components/SessionExpired"
 import type { NewsItem } from "../gen/live/v1/domain_pb"
 import { boardClient } from "../lib/client"
 import { ago, shortTime } from "../lib/format"
+import { requireAccount } from "../lib/session"
+import { isUnauthenticatedError } from "../lib/unauthorized"
 
 export const Route = createFileRoute("/news")({
+  beforeLoad: async ({ context }) => {
+    await requireAccount(context.queryClient)
+  },
   component: NewsPage
 })
 
@@ -64,10 +70,16 @@ function NewsPage() {
           <div className="skeleton-line short" />
         </section>
       ) : newsQuery.isError ? (
-        <section className="panel empty">
-          <h2>News is not available</h2>
-          <p className="muted">The feed could not be read. Check the worker and the news job in Ops.</p>
-        </section>
+        isUnauthenticatedError(newsQuery.error) ? (
+          <SessionExpired />
+        ) : (
+          <section className="panel empty">
+            <h2>News is not available</h2>
+            <p className="muted">
+              The feed could not be read. Check the worker and the news job in Ops.
+            </p>
+          </section>
+        )
       ) : items.length === 0 ? (
         <section className="panel empty">
           <h2>No headlines yet</h2>

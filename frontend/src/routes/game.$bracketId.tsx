@@ -2,11 +2,17 @@ import { Link, createFileRoute } from "@tanstack/react-router"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 
 import type { Board, Game } from "../gen/live/v1/domain_pb"
+import { SessionExpired } from "../components/SessionExpired"
 import { StatusPill } from "../components/StatusPill"
 import { boardClient } from "../lib/client"
 import { number, pct1, shortTime } from "../lib/format"
+import { requireAccount } from "../lib/session"
+import { isUnauthenticatedError } from "../lib/unauthorized"
 
 export const Route = createFileRoute("/game/$bracketId")({
+  beforeLoad: async ({ context }) => {
+    await requireAccount(context.queryClient)
+  },
   component: GamePage
 })
 
@@ -36,11 +42,15 @@ function GamePage() {
     )
   }
 
+  if (isUnauthenticatedError(gameQuery.error)) {
+    return <SessionExpired />
+  }
+
   if (gameQuery.isError || !gameQuery.data?.game) {
     return (
       <section className="panel">
         <h1>Game not found</h1>
-        <Link to="/" className="button">
+        <Link to="/board" className="button">
           Back to the board
         </Link>
       </section>
@@ -54,7 +64,7 @@ function GamePage() {
 
   return (
     <article className="detail">
-      <Link to="/" className="back">
+      <Link to="/board" className="back">
         ← Board
       </Link>
 

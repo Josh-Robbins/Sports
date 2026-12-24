@@ -1,12 +1,15 @@
 import { expect, test } from "@playwright/test"
 
-// Runs against the Go server on 127.0.0.1:8080, which serves frontend/dist,
+import { register } from "./auth"
+
+// Runs against the Go server on 127.0.0.1:18080, which serves frontend/dist,
 // the seeded 2026 bracket and the ESPN news rows applied from the worker.
 
 test("the command center seeds a local bracket and saves a changed pick", async ({ page }) => {
+  await register(page)
   await page.goto("/bracket?region=East")
 
-  await expect(page).toHaveURL(/\/\?region=East$/)
+  await expect(page).toHaveURL(/\/board\?region=East$/)
   await expect(page.getByRole("heading", { level: 1 })).toContainText(/bracket/i)
   await expect(page.locator(".arena-card")).toContainText("points")
   await expect(page.locator(".arena-card")).toContainText("Your champion")
@@ -15,7 +18,7 @@ test("the command center seeds a local bracket and saves a changed pick", async 
   const key = await page.evaluate(() =>
     Object.keys(localStorage).find((name) => name.startsWith("live.bracket."))
   )
-  expect(key).toBeTruthy()
+  expect(key).toMatch(/^live\.bracket\.user\.\d+\.\d+$/)
 
   const openCard = page.locator(".pick-card--open").filter({ has: page.locator("button.pick-team") }).first()
   const alternate = openCard.locator("button.pick-team").nth(1)
@@ -41,7 +44,7 @@ test("the command center seeds a local bracket and saves a changed pick", async 
 })
 
 test("the probability lab runs a simulation", async ({ page }) => {
-  await page.goto("/")
+  await register(page)
 
   await page.getByRole("button", { name: "Run 10,000 futures" }).click()
 
@@ -52,6 +55,7 @@ test("the probability lab runs a simulation", async ({ page }) => {
 })
 
 test("news page shows headlines, tone and team mood", async ({ page }) => {
+  await register(page)
   await page.goto("/news")
 
   await expect(page.getByRole("heading", { name: "News & mood" })).toBeVisible()

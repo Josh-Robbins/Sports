@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	// CookieName holds the signed operator session.
+	// CookieName holds the signed session.
 	CookieName = "live_session"
 	// HeaderName must be present on state-changing calls. A cross-site form
 	// cannot set a custom header, so it doubles as a CSRF guard.
@@ -25,11 +25,23 @@ const (
 )
 
 type claims struct {
-	Operator bool  `json:"op"`
-	Expires  int64 `json:"exp"`
+	Operator bool   `json:"op,omitempty"`
+	UserID   int64  `json:"uid,omitempty"`
+	Email    string `json:"email,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Expires  int64  `json:"exp"`
 }
 
-// Manager issues and verifies operator sessions.
+// Session is the authenticated caller read from the signed cookie.
+type Session struct {
+	Operator bool
+	UserID   int64
+	Email    string
+	Name     string
+	Expires  time.Time
+}
+
+// Manager issues and verifies signed operator and visitor sessions.
 type Manager struct {
 	key      []byte
 	password string
@@ -52,11 +64,11 @@ func New(key, password string, secure bool) *Manager {
 	}
 }
 
-// Enabled reports whether a password is configured.
+// Enabled reports whether an operator password is configured.
 func (m *Manager) Enabled() bool { return strings.TrimSpace(m.password) != "" }
 
-// CheckPassword compares the submitted password. A bcrypt hash is accepted,
-// otherwise the value is compared in constant time.
+// CheckPassword compares the submitted operator password. A bcrypt hash is
+// accepted, otherwise the value is compared in constant time.
 func (m *Manager) CheckPassword(candidate string) bool {
 	if !m.Enabled() {
 		return false
@@ -67,36 +79,68 @@ func (m *Manager) CheckPassword(candidate string) bool {
 	return subtle.ConstantTimeCompare([]byte(m.password), []byte(candidate)) == 1
 }
 
-// Issue returns a signed token and its expiry.
+// IssueOperator returns a signed token for the operator session.
+func (m *Manager) IssueOperator() (string, time.Time) {
+	return m.signClaims(claims{Operator: true, Name: "operator"})
+}
+
+// Issue returns a signed operator token. It is kept for existing callers.
 func (m *Manager) Issue() (string, time.Time) {
+	return m.IssueOperator()
+}
+
+// IssueUser returns a signed token for a registered visitor account.
+func (m *Manager) IssueUser(userID int64, email, name string) (string, time.Time) {
+	return m.signClaims(claims{UserID: userID, Email: email, Name: name})
+}
+
+func (m *Manager) signClaims(c claims) (string, time.Time) {
 	expires := time.Now().Add(m.ttl)
-	payload, _ := json.Marshal(claims{Operator: true, Expires: expires.Unix()})
+	c.Expires = expires.Unix()
+	payload, _ := json.Marshal(c)
 	encoded := base64.RawURLEncoding.EncodeToString(payload)
 	return encoded + "." + m.sign(encoded), expires
 }
 
-// Verify checks the token and returns the session expiry when it is valid.
-func (m *Manager) Verify(token string) (time.Time, bool) {
+func (m *Manager) parse(token string) (Session, bool) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 2 {
-		return time.Time{}, false
+		return Session{}, false
 	}
 	expected := m.sign(parts[0])
 	if subtle.ConstantTimeCompare([]byte(expected), []byte(parts[1])) != 1 {
-		return time.Time{}, false
+		return Session{}, false
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(parts[0])
 	if err != nil {
-		return time.Time{}, false
+		return Session{}, false
 	}
 	var c claims
 	if err := json.Unmarshal(raw, &c); err != nil {
+		return Session{}, false
+	}
+	if time.Now().Unix() >= c.Expires {
+		return Session{}, false
+	}
+	if !c.Operator && c.UserID <= 0 {
+		return Session{}, false
+	}
+	return Session{
+		Operator: c.Operator,
+		UserID:   c.UserID,
+		Email:    c.Email,
+		Name:     c.Name,
+		Expires:  time.Unix(c.Expires, 0).UTC(),
+	}, true
+}
+
+// Verify checks the token and returns the session expiry when it is valid.
+func (m *Manager) Verify(token string) (time.Time, bool) {
+	session, ok := m.parse(token)
+	if !ok {
 		return time.Time{}, false
 	}
-	if !c.Operator || time.Now().Unix() >= c.Expires {
-		return time.Time{}, false
-	}
-	return time.Unix(c.Expires, 0).UTC(), true
+	return session.Expires, true
 }
 
 // Cookie builds the session cookie.
@@ -134,11 +178,6 @@ func (m *Manager) sign(payload string) string {
 
 type contextKey struct{}
 
-type session struct {
-	Operator bool
-	Expires  string
-}
-
 // Middleware reads the session cookie into the request context.
 func (m *Manager) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -146,24 +185,36 @@ func (m *Manager) Middleware(next http.Handler) http.Handler {
 		if cookie, err := r.Cookie(CookieName); err == nil {
 			// The browser sends only name=value, so the expiry comes from the
 			// signed claims, not from cookie.Expires.
-			if expires, ok := m.Verify(cookie.Value); ok {
-				ctx = context.WithValue(ctx, contextKey{}, session{Operator: true, Expires: expires.Format(time.RFC3339)})
+			if session, ok := m.parse(cookie.Value); ok {
+				ctx = context.WithValue(ctx, contextKey{}, session)
 			}
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 
+// CurrentSession returns the signed-in caller, if any.
+func CurrentSession(ctx context.Context) (Session, bool) {
+	session, ok := ctx.Value(contextKey{}).(Session)
+	return session, ok
+}
+
 // IsOperator reports whether the request carries a valid operator session.
 func IsOperator(ctx context.Context) bool {
-	s, ok := ctx.Value(contextKey{}).(session)
-	return ok && s.Operator
+	session, ok := CurrentSession(ctx)
+	return ok && session.Operator
+}
+
+// IsAuthenticated reports whether the request carries an operator or visitor session.
+func IsAuthenticated(ctx context.Context) bool {
+	_, ok := CurrentSession(ctx)
+	return ok
 }
 
 // Expiry returns the session expiry for display.
 func Expiry(ctx context.Context) string {
-	if s, ok := ctx.Value(contextKey{}).(session); ok {
-		return s.Expires
+	if session, ok := CurrentSession(ctx); ok {
+		return session.Expires.UTC().Format(time.RFC3339)
 	}
 	return ""
 }

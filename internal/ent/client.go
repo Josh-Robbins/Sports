@@ -29,6 +29,8 @@ import (
 	"github.com/covalentdesigns/ncaa-live/internal/ent/team"
 	"github.com/covalentdesigns/ncaa-live/internal/ent/teamstat"
 	"github.com/covalentdesigns/ncaa-live/internal/ent/tournament"
+	"github.com/covalentdesigns/ncaa-live/internal/ent/user"
+	"github.com/covalentdesigns/ncaa-live/internal/ent/userbracket"
 )
 
 // Client is the client that holds all ent builders.
@@ -64,6 +66,10 @@ type Client struct {
 	TeamStat *TeamStatClient
 	// Tournament is the client for interacting with the Tournament builders.
 	Tournament *TournamentClient
+	// User is the client for interacting with the User builders.
+	User *UserClient
+	// UserBracket is the client for interacting with the UserBracket builders.
+	UserBracket *UserBracketClient
 }
 
 // NewClient creates a new client configured with the given options.
@@ -89,6 +95,8 @@ func (c *Client) init() {
 	c.Team = NewTeamClient(c.config)
 	c.TeamStat = NewTeamStatClient(c.config)
 	c.Tournament = NewTournamentClient(c.config)
+	c.User = NewUserClient(c.config)
+	c.UserBracket = NewUserBracketClient(c.config)
 }
 
 type (
@@ -195,6 +203,8 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		Team:           NewTeamClient(cfg),
 		TeamStat:       NewTeamStatClient(cfg),
 		Tournament:     NewTournamentClient(cfg),
+		User:           NewUserClient(cfg),
+		UserBracket:    NewUserBracketClient(cfg),
 	}, nil
 }
 
@@ -228,6 +238,8 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		Team:           NewTeamClient(cfg),
 		TeamStat:       NewTeamStatClient(cfg),
 		Tournament:     NewTournamentClient(cfg),
+		User:           NewUserClient(cfg),
+		UserBracket:    NewUserBracketClient(cfg),
 	}, nil
 }
 
@@ -259,7 +271,7 @@ func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.Game, c.IngestRun, c.Job, c.ModelOutput, c.ModelRun, c.NewsItem, c.Outbox,
 		c.Prediction, c.Region, c.SourceSnapshot, c.SourceState, c.Team, c.TeamStat,
-		c.Tournament,
+		c.Tournament, c.User, c.UserBracket,
 	} {
 		n.Use(hooks...)
 	}
@@ -271,7 +283,7 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.Game, c.IngestRun, c.Job, c.ModelOutput, c.ModelRun, c.NewsItem, c.Outbox,
 		c.Prediction, c.Region, c.SourceSnapshot, c.SourceState, c.Team, c.TeamStat,
-		c.Tournament,
+		c.Tournament, c.User, c.UserBracket,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -308,6 +320,10 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.TeamStat.mutate(ctx, m)
 	case *TournamentMutation:
 		return c.Tournament.mutate(ctx, m)
+	case *UserMutation:
+		return c.User.mutate(ctx, m)
+	case *UserBracketMutation:
+		return c.UserBracket.mutate(ctx, m)
 	default:
 		return nil, fmt.Errorf("ent: unknown mutation type %T", m)
 	}
@@ -2239,15 +2255,282 @@ func (c *TournamentClient) mutate(ctx context.Context, m *TournamentMutation) (V
 	}
 }
 
+// UserClient is a client for the User schema.
+type UserClient struct {
+	config
+}
+
+// NewUserClient returns a client for the User from the given config.
+func NewUserClient(c config) *UserClient {
+	return &UserClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `user.Hooks(f(g(h())))`.
+func (c *UserClient) Use(hooks ...Hook) {
+	c.hooks.User = append(c.hooks.User, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `user.Intercept(f(g(h())))`.
+func (c *UserClient) Intercept(interceptors ...Interceptor) {
+	c.inters.User = append(c.inters.User, interceptors...)
+}
+
+// Create returns a builder for creating a User entity.
+func (c *UserClient) Create() *UserCreate {
+	mutation := newUserMutation(c.config, OpCreate)
+	return &UserCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of User entities.
+func (c *UserClient) CreateBulk(builders ...*UserCreate) *UserCreateBulk {
+	return &UserCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *UserClient) MapCreateBulk(slice any, setFunc func(*UserCreate, int)) *UserCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &UserCreateBulk{err: fmt.Errorf("calling to UserClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*UserCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &UserCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for User.
+func (c *UserClient) Update() *UserUpdate {
+	mutation := newUserMutation(c.config, OpUpdate)
+	return &UserUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *UserClient) UpdateOne(_m *User) *UserUpdateOne {
+	mutation := newUserMutation(c.config, OpUpdateOne, withUser(_m))
+	return &UserUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *UserClient) UpdateOneID(id int) *UserUpdateOne {
+	mutation := newUserMutation(c.config, OpUpdateOne, withUserID(id))
+	return &UserUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for User.
+func (c *UserClient) Delete() *UserDelete {
+	mutation := newUserMutation(c.config, OpDelete)
+	return &UserDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *UserClient) DeleteOne(_m *User) *UserDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *UserClient) DeleteOneID(id int) *UserDeleteOne {
+	builder := c.Delete().Where(user.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &UserDeleteOne{builder}
+}
+
+// Query returns a query builder for User.
+func (c *UserClient) Query() *UserQuery {
+	return &UserQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeUser},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a User entity by its id.
+func (c *UserClient) Get(ctx context.Context, id int) (*User, error) {
+	return c.Query().Where(user.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *UserClient) GetX(ctx context.Context, id int) *User {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *UserClient) Hooks() []Hook {
+	return c.hooks.User
+}
+
+// Interceptors returns the client interceptors.
+func (c *UserClient) Interceptors() []Interceptor {
+	return c.inters.User
+}
+
+func (c *UserClient) mutate(ctx context.Context, m *UserMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&UserCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&UserUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&UserUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&UserDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown User mutation op: %q", m.Op())
+	}
+}
+
+// UserBracketClient is a client for the UserBracket schema.
+type UserBracketClient struct {
+	config
+}
+
+// NewUserBracketClient returns a client for the UserBracket from the given config.
+func NewUserBracketClient(c config) *UserBracketClient {
+	return &UserBracketClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `userbracket.Hooks(f(g(h())))`.
+func (c *UserBracketClient) Use(hooks ...Hook) {
+	c.hooks.UserBracket = append(c.hooks.UserBracket, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `userbracket.Intercept(f(g(h())))`.
+func (c *UserBracketClient) Intercept(interceptors ...Interceptor) {
+	c.inters.UserBracket = append(c.inters.UserBracket, interceptors...)
+}
+
+// Create returns a builder for creating a UserBracket entity.
+func (c *UserBracketClient) Create() *UserBracketCreate {
+	mutation := newUserBracketMutation(c.config, OpCreate)
+	return &UserBracketCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of UserBracket entities.
+func (c *UserBracketClient) CreateBulk(builders ...*UserBracketCreate) *UserBracketCreateBulk {
+	return &UserBracketCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *UserBracketClient) MapCreateBulk(slice any, setFunc func(*UserBracketCreate, int)) *UserBracketCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &UserBracketCreateBulk{err: fmt.Errorf("calling to UserBracketClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*UserBracketCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &UserBracketCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for UserBracket.
+func (c *UserBracketClient) Update() *UserBracketUpdate {
+	mutation := newUserBracketMutation(c.config, OpUpdate)
+	return &UserBracketUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *UserBracketClient) UpdateOne(_m *UserBracket) *UserBracketUpdateOne {
+	mutation := newUserBracketMutation(c.config, OpUpdateOne, withUserBracket(_m))
+	return &UserBracketUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *UserBracketClient) UpdateOneID(id int) *UserBracketUpdateOne {
+	mutation := newUserBracketMutation(c.config, OpUpdateOne, withUserBracketID(id))
+	return &UserBracketUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for UserBracket.
+func (c *UserBracketClient) Delete() *UserBracketDelete {
+	mutation := newUserBracketMutation(c.config, OpDelete)
+	return &UserBracketDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *UserBracketClient) DeleteOne(_m *UserBracket) *UserBracketDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *UserBracketClient) DeleteOneID(id int) *UserBracketDeleteOne {
+	builder := c.Delete().Where(userbracket.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &UserBracketDeleteOne{builder}
+}
+
+// Query returns a query builder for UserBracket.
+func (c *UserBracketClient) Query() *UserBracketQuery {
+	return &UserBracketQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeUserBracket},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a UserBracket entity by its id.
+func (c *UserBracketClient) Get(ctx context.Context, id int) (*UserBracket, error) {
+	return c.Query().Where(userbracket.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *UserBracketClient) GetX(ctx context.Context, id int) *UserBracket {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *UserBracketClient) Hooks() []Hook {
+	return c.hooks.UserBracket
+}
+
+// Interceptors returns the client interceptors.
+func (c *UserBracketClient) Interceptors() []Interceptor {
+	return c.inters.UserBracket
+}
+
+func (c *UserBracketClient) mutate(ctx context.Context, m *UserBracketMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&UserBracketCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&UserBracketUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&UserBracketUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&UserBracketDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown UserBracket mutation op: %q", m.Op())
+	}
+}
+
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
 		Game, IngestRun, Job, ModelOutput, ModelRun, NewsItem, Outbox, Prediction,
-		Region, SourceSnapshot, SourceState, Team, TeamStat, Tournament []ent.Hook
+		Region, SourceSnapshot, SourceState, Team, TeamStat, Tournament, User,
+		UserBracket []ent.Hook
 	}
 	inters struct {
 		Game, IngestRun, Job, ModelOutput, ModelRun, NewsItem, Outbox, Prediction,
-		Region, SourceSnapshot, SourceState, Team, TeamStat,
-		Tournament []ent.Interceptor
+		Region, SourceSnapshot, SourceState, Team, TeamStat, Tournament, User,
+		UserBracket []ent.Interceptor
 	}
 )

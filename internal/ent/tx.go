@@ -40,6 +40,10 @@ type Tx struct {
 	TeamStat *TeamStatClient
 	// Tournament is the client for interacting with the Tournament builders.
 	Tournament *TournamentClient
+	// User is the client for interacting with the User builders.
+	User *UserClient
+	// UserBracket is the client for interacting with the UserBracket builders.
+	UserBracket *UserBracketClient
 
 	// lazily loaded.
 	client     *Client
@@ -185,6 +189,8 @@ func (tx *Tx) init() {
 	tx.Team = NewTeamClient(tx.config)
 	tx.TeamStat = NewTeamStatClient(tx.config)
 	tx.Tournament = NewTournamentClient(tx.config)
+	tx.User = NewUserClient(tx.config)
+	tx.UserBracket = NewUserBracketClient(tx.config)
 }
 
 // txDriver wraps the given dialect.Tx with a nop dialect.Driver implementation.

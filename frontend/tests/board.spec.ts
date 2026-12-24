@@ -1,10 +1,12 @@
 import { expect, test } from "@playwright/test"
 
+import { register } from "./auth"
+
 // Runs against the Go server on 127.0.0.1:18080, which serves frontend/dist and
 // the seeded 2026 bracket.
 
 test("command center shows the East region, Duke and a projection", async ({ page }) => {
-  await page.goto("/")
+  await register(page)
 
   await expect(page.locator("h1").first()).toContainText(/bracket/i)
   await expect(page.getByRole("tab", { name: "East" })).toBeVisible()
@@ -18,7 +20,7 @@ test("command center shows the East region, Duke and a projection", async ({ pag
 })
 
 test("clicking a game card opens a detail page with a projection", async ({ page }) => {
-  await page.goto("/")
+  await register(page)
 
   const firstDetail = page.locator(".pick-detail").first()
   await expect(firstDetail).toBeVisible()
@@ -37,14 +39,18 @@ test("the live endpoint opens a text/event-stream for a registered stream id", a
   page,
   request
 }) => {
-  await page.goto("/")
+  await register(page)
 
-  const handle = await request.post("/live.v1.ControlService/OpenStream", { data: {} })
+  // An anonymous caller cannot register a stream id.
+  const anonymous = await request.post("/live.v1.ControlService/OpenStream", { data: {} })
+  expect(anonymous.ok()).toBeFalsy()
+
+  const handle = await page.request.post("/live.v1.ControlService/OpenStream", { data: {} })
   expect(handle.ok()).toBeTruthy()
   const opened = (await handle.json()) as { streamId?: string }
   expect(opened.streamId).toBeTruthy()
 
-  const forFetch = await request.post("/live.v1.ControlService/OpenStream", { data: {} })
+  const forFetch = await page.request.post("/live.v1.ControlService/OpenStream", { data: {} })
   const fetchStream = (await forFetch.json()) as { streamId: string }
 
   const result = await page.evaluate(async (streamId) => {
@@ -84,6 +90,6 @@ test("the live endpoint opens a text/event-stream for a registered stream id", a
 
   // No frame is asserted here. The server writes an `event: live` frame only
   // when the hub publishes, and a publish needs an operator session or a worker
-  // run. This dev server has no operator password set, so the check stops at
-  // "the stream opens and stays open".
+  // run. This dev server has no worker running, so the check stops at "the
+  // stream opens and stays open".
 })

@@ -19,6 +19,8 @@ import (
 	"github.com/covalentdesigns/ncaa-live/internal/ent/sourcestate"
 	"github.com/covalentdesigns/ncaa-live/internal/ent/teamstat"
 	"github.com/covalentdesigns/ncaa-live/internal/ent/tournament"
+	"github.com/covalentdesigns/ncaa-live/internal/ent/user"
+	"github.com/covalentdesigns/ncaa-live/internal/ent/userbracket"
 )
 
 // The init function reads all schema descriptors with runtime code
@@ -391,4 +393,72 @@ func init() {
 	tournament.DefaultUpdatedAt = tournamentDescUpdatedAt.Default.(func() time.Time)
 	// tournament.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
 	tournament.UpdateDefaultUpdatedAt = tournamentDescUpdatedAt.UpdateDefault.(func() time.Time)
+	userFields := schema.User{}.Fields()
+	_ = userFields
+	// userDescEmail is the schema descriptor for email field.
+	userDescEmail := userFields[0].Descriptor()
+	// user.EmailValidator is a validator for the "email" field. It is called by the builders before save.
+	user.EmailValidator = func() func(string) error {
+		validators := userDescEmail.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(email string) error {
+			for _, fn := range fns {
+				if err := fn(email); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// userDescName is the schema descriptor for name field.
+	userDescName := userFields[1].Descriptor()
+	// user.NameValidator is a validator for the "name" field. It is called by the builders before save.
+	user.NameValidator = func() func(string) error {
+		validators := userDescName.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(name string) error {
+			for _, fn := range fns {
+				if err := fn(name); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
+	// userDescPasswordHash is the schema descriptor for password_hash field.
+	userDescPasswordHash := userFields[2].Descriptor()
+	// user.PasswordHashValidator is a validator for the "password_hash" field. It is called by the builders before save.
+	user.PasswordHashValidator = userDescPasswordHash.Validators[0].(func(string) error)
+	// userDescCreatedAt is the schema descriptor for created_at field.
+	userDescCreatedAt := userFields[3].Descriptor()
+	// user.DefaultCreatedAt holds the default value on creation for the created_at field.
+	user.DefaultCreatedAt = userDescCreatedAt.Default.(func() time.Time)
+	// userDescUpdatedAt is the schema descriptor for updated_at field.
+	userDescUpdatedAt := userFields[4].Descriptor()
+	// user.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	user.DefaultUpdatedAt = userDescUpdatedAt.Default.(func() time.Time)
+	// user.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	user.UpdateDefaultUpdatedAt = userDescUpdatedAt.UpdateDefault.(func() time.Time)
+	userbracketFields := schema.UserBracket{}.Fields()
+	_ = userbracketFields
+	// userbracketDescPicksJSON is the schema descriptor for picks_json field.
+	userbracketDescPicksJSON := userbracketFields[2].Descriptor()
+	// userbracket.DefaultPicksJSON holds the default value on creation for the picks_json field.
+	userbracket.DefaultPicksJSON = userbracketDescPicksJSON.Default.(string)
+	// userbracketDescCreatedAt is the schema descriptor for created_at field.
+	userbracketDescCreatedAt := userbracketFields[3].Descriptor()
+	// userbracket.DefaultCreatedAt holds the default value on creation for the created_at field.
+	userbracket.DefaultCreatedAt = userbracketDescCreatedAt.Default.(func() time.Time)
+	// userbracketDescUpdatedAt is the schema descriptor for updated_at field.
+	userbracketDescUpdatedAt := userbracketFields[4].Descriptor()
+	// userbracket.DefaultUpdatedAt holds the default value on creation for the updated_at field.
+	userbracket.DefaultUpdatedAt = userbracketDescUpdatedAt.Default.(func() time.Time)
+	// userbracket.UpdateDefaultUpdatedAt holds the default value on update for the updated_at field.
+	userbracket.UpdateDefaultUpdatedAt = userbracketDescUpdatedAt.UpdateDefault.(func() time.Time)
 }

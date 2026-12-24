@@ -5,6 +5,7 @@ import { useState } from "react"
 
 import { authClient, opsClient, writeOptions } from "../lib/client"
 import { ago, shortTime } from "../lib/format"
+import { sessionQueryOptions, useSession, useSignOut } from "../lib/session"
 
 export const Route = createFileRoute("/ops")({
   component: OpsPage
@@ -25,23 +26,23 @@ function OpsPage() {
   const [message, setMessage] = useState("")
   const [source, setSource] = useState<IngestSource>("all")
 
-  const sessionQuery = useQuery({
-    queryKey: ["session"],
-    queryFn: async () => (await authClient.getSession({})).session,
-    staleTime: 60_000
-  })
+  const sessionQuery = useSession()
+  const operator = sessionQuery.data?.operator ?? false
+  const signOut = useSignOut()
 
   const opsQuery = useQuery({
     queryKey: ["ops"],
     queryFn: async () => (await opsClient.getOpsState({})).state,
+    enabled: operator,
     staleTime: 15_000
   })
 
   const login = useMutation({
     mutationFn: async () => (await authClient.login({ password }, writeOptions)).session,
-    onSuccess: async () => {
+    onSuccess: async (session) => {
       setPassword("")
       setMessage("Signed in as operator.")
+      queryClient.setQueryData(sessionQueryOptions.queryKey, session)
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["session"] }),
         queryClient.invalidateQueries({ queryKey: ["ops"] })
@@ -49,17 +50,6 @@ function OpsPage() {
     },
     onError: (error) => {
       setMessage(error instanceof ConnectError ? error.rawMessage : "Login failed.")
-    }
-  })
-
-  const logout = useMutation({
-    mutationFn: async () => (await authClient.logout({}, writeOptions)).ok,
-    onSuccess: async () => {
-      setMessage("Signed out.")
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["session"] }),
-        queryClient.invalidateQueries({ queryKey: ["ops"] })
-      ])
     }
   })
 
@@ -83,7 +73,6 @@ function OpsPage() {
   })
 
   const state = opsQuery.data
-  const operator = sessionQuery.data?.operator ?? false
 
   return (
     <div className="page">
@@ -146,7 +135,11 @@ function OpsPage() {
               >
                 Run model
               </button>
-              <button className="button ghost" onClick={() => logout.mutate()}>
+              <button
+                className="button ghost"
+                onClick={() => signOut.mutate()}
+                disabled={signOut.isPending}
+              >
                 Sign out
               </button>
             </div>
@@ -180,6 +173,8 @@ function OpsPage() {
         {message ? <p className="notice">{message}</p> : null}
       </section>
 
+      {operator ? (
+        <>
       <section className="panel">
         <h2>Jobs</h2>
         {state?.jobs.length ? (
@@ -311,6 +306,8 @@ function OpsPage() {
           <p className="muted small">No snapshots yet.</p>
         )}
       </section>
+        </>
+      ) : null}
     </div>
   )
 }

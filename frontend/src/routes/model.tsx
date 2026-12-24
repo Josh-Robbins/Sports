@@ -1,11 +1,17 @@
 import { createFileRoute } from "@tanstack/react-router"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
 
+import { SessionExpired } from "../components/SessionExpired"
 import type { Board } from "../gen/live/v1/domain_pb"
 import { boardClient } from "../lib/client"
 import { ago, dec, number, pct1 } from "../lib/format"
+import { requireAccount } from "../lib/session"
+import { isUnauthenticatedError } from "../lib/unauthorized"
 
 export const Route = createFileRoute("/model")({
+  beforeLoad: async ({ context }) => {
+    await requireAccount(context.queryClient)
+  },
   component: ModelPage
 })
 
@@ -47,6 +53,8 @@ function ModelPage() {
         <div className="panel">
           <div className="skeleton-line" />
         </div>
+      ) : isUnauthenticatedError(summaryQuery.error) ? (
+        <SessionExpired />
       ) : !summary || summary.evaluatedGames === 0 ? (
         <>
           <section className="panel empty">

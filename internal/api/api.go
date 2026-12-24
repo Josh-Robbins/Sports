@@ -17,13 +17,24 @@ import (
 	livev1 "github.com/covalentdesigns/ncaa-live/gen/go/live/v1"
 )
 
-// BoardServer serves the public read surface.
+// requireAccount rejects anonymous callers on the read surface.
+func requireAccount(ctx context.Context) error {
+	if !auth.IsAuthenticated(ctx) {
+		return connect.NewError(connect.CodeUnauthenticated, errors.New("sign in required"))
+	}
+	return nil
+}
+
+// BoardServer serves the signed-in read surface.
 type BoardServer struct {
 	Store *store.Store
 }
 
 // GetBoard returns the synchronized board.
 func (s *BoardServer) GetBoard(ctx context.Context, req *connect.Request[livev1.GetBoardRequest]) (*connect.Response[livev1.GetBoardResponse], error) {
+	if err := requireAccount(ctx); err != nil {
+		return nil, err
+	}
 	board, err := s.Store.Board(ctx, int(req.Msg.Season))
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -33,6 +44,9 @@ func (s *BoardServer) GetBoard(ctx context.Context, req *connect.Request[livev1.
 
 // GetGame returns one game with its bracket neighbors.
 func (s *BoardServer) GetGame(ctx context.Context, req *connect.Request[livev1.GetGameRequest]) (*connect.Response[livev1.GetGameResponse], error) {
+	if err := requireAccount(ctx); err != nil {
+		return nil, err
+	}
 	if req.Msg.BracketId <= 0 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("bracket_id is required"))
 	}
@@ -48,6 +62,9 @@ func (s *BoardServer) GetGame(ctx context.Context, req *connect.Request[livev1.G
 
 // GetNews returns the newest headlines with headline-tone scores.
 func (s *BoardServer) GetNews(ctx context.Context, req *connect.Request[livev1.GetNewsRequest]) (*connect.Response[livev1.GetNewsResponse], error) {
+	if err := requireAccount(ctx); err != nil {
+		return nil, err
+	}
 	limit := int(req.Msg.Limit)
 	if limit <= 0 {
 		limit = 40
@@ -61,6 +78,9 @@ func (s *BoardServer) GetNews(ctx context.Context, req *connect.Request[livev1.G
 
 // GetModelSummary returns out-of-sample metrics.
 func (s *BoardServer) GetModelSummary(ctx context.Context, req *connect.Request[livev1.GetModelSummaryRequest]) (*connect.Response[livev1.GetModelSummaryResponse], error) {
+	if err := requireAccount(ctx); err != nil {
+		return nil, err
+	}
 	summary, err := s.Store.ModelSummary(ctx, int(req.Msg.Season))
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
@@ -74,9 +94,12 @@ type OpsServer struct {
 	Jobs  *jobs.Enqueuer
 }
 
-// GetOpsState returns jobs, runs and schedules. Reading is public.
+// GetOpsState returns jobs, runs and schedules. It requires an operator session.
 func (s *OpsServer) GetOpsState(ctx context.Context, _ *connect.Request[livev1.GetOpsStateRequest]) (*connect.Response[livev1.GetOpsStateResponse], error) {
-	state, err := s.Store.Ops(ctx, auth.IsOperator(ctx))
+	if !auth.IsOperator(ctx) {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("operator session required"))
+	}
+	state, err := s.Store.Ops(ctx, true)
 	if err != nil {
 		return nil, connect.NewError(connect.CodeInternal, err)
 	}
@@ -135,23 +158,26 @@ func (s *OpsServer) requireOperator(ctx context.Context, header interface{ Get(s
 	return nil
 }
 
-// AuthServer owns the operator session.
+// AuthServer owns operator and visitor sessions.
 type AuthServer struct {
-	Auth *auth.Manager
+	Auth  *auth.Manager
+	Store *store.Store
 }
 
-// GetSession reports whether the caller is the operator.
+// GetSession reports whether the caller is signed in.
 func (s *AuthServer) GetSession(ctx context.Context, _ *connect.Request[livev1.GetSessionRequest]) (*connect.Response[livev1.GetSessionResponse], error) {
-	return connect.NewResponse(&livev1.GetSessionResponse{
-		Session: &livev1.Session{
-			Operator:  auth.IsOperator(ctx),
-			ExpiresAt: auth.Expiry(ctx),
-			Name:      "operator",
-		},
-	}), nil
+	view := &livev1.Session{}
+	if session, ok := auth.CurrentSession(ctx); ok {
+		view.Operator = session.Operator
+		view.UserId = session.UserID
+		view.Email = session.Email
+		view.Name = session.Name
+		view.ExpiresAt = session.Expires.UTC().Format(time.RFC3339)
+	}
+	return connect.NewResponse(&livev1.GetSessionResponse{Session: view}), nil
 }
 
-// Login checks the password and sets the session cookie.
+// Login checks the operator password and sets the session cookie.
 func (s *AuthServer) Login(ctx context.Context, req *connect.Request[livev1.LoginRequest]) (*connect.Response[livev1.LoginResponse], error) {
 	if req.Header().Get(auth.HeaderName) != "1" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("missing request header"))
@@ -162,10 +188,82 @@ func (s *AuthServer) Login(ctx context.Context, req *connect.Request[livev1.Logi
 	if !s.Auth.CheckPassword(req.Msg.Password) {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("wrong password"))
 	}
-	token, expires := s.Auth.Issue()
+	token, expires := s.Auth.IssueOperator()
 	resp := connect.NewResponse(&livev1.LoginResponse{
-		Session: &livev1.Session{Operator: true, ExpiresAt: expires.Format(time.RFC3339), Name: "operator"},
+		Session: &livev1.Session{
+			Operator:  true,
+			ExpiresAt: expires.UTC().Format(time.RFC3339),
+			Name:      "operator",
+		},
 	})
+	resp.Header().Set("Set-Cookie", s.Auth.Cookie(token, expires).String())
+	return resp, nil
+}
+
+// Register creates a visitor account, hashes its password and opens a session.
+func (s *AuthServer) Register(ctx context.Context, req *connect.Request[livev1.RegisterRequest]) (*connect.Response[livev1.RegisterResponse], error) {
+	if req.Header().Get(auth.HeaderName) != "1" {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("missing request header"))
+	}
+	if s.Store == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("account storage is not available"))
+	}
+	email, err := auth.NormalizeEmail(req.Msg.Email)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	name, err := auth.CleanDisplayName(req.Msg.Name, email)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	if err := auth.ValidatePassword(req.Msg.Password); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err)
+	}
+	hash, err := auth.HashPassword(req.Msg.Password)
+	if err != nil {
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	row, err := s.Store.CreateUser(ctx, email, name, hash)
+	if err != nil {
+		if errors.Is(err, store.ErrEmailTaken) {
+			return nil, connect.NewError(connect.CodeAlreadyExists, errors.New("email is already registered"))
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	token, expires := s.Auth.IssueUser(int64(row.ID), row.Email, row.Name)
+	resp := connect.NewResponse(&livev1.RegisterResponse{Session: sessionForUser(row, expires)})
+	resp.Header().Set("Set-Cookie", s.Auth.Cookie(token, expires).String())
+	return resp, nil
+}
+
+// SignIn opens a visitor session with email and password. Unknown emails and
+// wrong passwords get the same answer so the form does not reveal accounts.
+func (s *AuthServer) SignIn(ctx context.Context, req *connect.Request[livev1.SignInRequest]) (*connect.Response[livev1.SignInResponse], error) {
+	if req.Header().Get(auth.HeaderName) != "1" {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("missing request header"))
+	}
+	if s.Store == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("account storage is not available"))
+	}
+	email, emailErr := auth.NormalizeEmail(req.Msg.Email)
+	wrong := connect.NewError(connect.CodeUnauthenticated, errors.New("wrong email or password"))
+	if emailErr != nil || req.Msg.Password == "" {
+		auth.DummyPasswordCheck(req.Msg.Password)
+		return nil, wrong
+	}
+	row, err := s.Store.UserByEmail(ctx, email)
+	if err != nil {
+		if errors.Is(err, store.ErrUserNotFound) {
+			auth.DummyPasswordCheck(req.Msg.Password)
+			return nil, wrong
+		}
+		return nil, connect.NewError(connect.CodeInternal, err)
+	}
+	if !auth.CheckPasswordHash(row.PasswordHash, req.Msg.Password) {
+		return nil, wrong
+	}
+	token, expires := s.Auth.IssueUser(int64(row.ID), row.Email, row.Name)
+	resp := connect.NewResponse(&livev1.SignInResponse{Session: sessionForUser(row, expires)})
 	resp.Header().Set("Set-Cookie", s.Auth.Cookie(token, expires).String())
 	return resp, nil
 }
@@ -180,6 +278,16 @@ func (s *AuthServer) Logout(_ context.Context, req *connect.Request[livev1.Logou
 	return resp, nil
 }
 
+func sessionForUser(row *ent.User, expires time.Time) *livev1.Session {
+	return &livev1.Session{
+		Operator:  false,
+		UserId:    int64(row.ID),
+		Email:     row.Email,
+		Name:      row.Name,
+		ExpiresAt: expires.UTC().Format(time.RFC3339),
+	}
+}
+
 // ControlServer owns the physical stream registration.
 type ControlServer struct {
 	Hub     *hub.Hub
@@ -187,7 +295,10 @@ type ControlServer struct {
 }
 
 // OpenStream creates a stream id that the SSE handler accepts.
-func (s *ControlServer) OpenStream(_ context.Context, req *connect.Request[livev1.OpenStreamRequest]) (*connect.Response[livev1.OpenStreamResponse], error) {
+func (s *ControlServer) OpenStream(ctx context.Context, _ *connect.Request[livev1.OpenStreamRequest]) (*connect.Response[livev1.OpenStreamResponse], error) {
+	if err := requireAccount(ctx); err != nil {
+		return nil, err
+	}
 	id := s.Streams.Open(2 * time.Minute)
 	return connect.NewResponse(&livev1.OpenStreamResponse{
 		StreamId:         id,
@@ -197,7 +308,10 @@ func (s *ControlServer) OpenStream(_ context.Context, req *connect.Request[livev
 }
 
 // UpdateSubscriptions changes the logical scopes on an open stream.
-func (s *ControlServer) UpdateSubscriptions(_ context.Context, req *connect.Request[livev1.UpdateSubscriptionsRequest]) (*connect.Response[livev1.UpdateSubscriptionsResponse], error) {
+func (s *ControlServer) UpdateSubscriptions(ctx context.Context, req *connect.Request[livev1.UpdateSubscriptionsRequest]) (*connect.Response[livev1.UpdateSubscriptionsResponse], error) {
+	if err := requireAccount(ctx); err != nil {
+		return nil, err
+	}
 	if !s.Hub.Has(req.Msg.StreamId) && !s.Streams.Valid(req.Msg.StreamId) {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("unknown stream"))
 	}

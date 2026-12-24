@@ -29,6 +29,8 @@ export type StoredBracket = {
   season: number
   createdAt: string
   picks: PickMap
+  updatedAt?: string
+  dirty?: boolean
 }
 
 export type Side = {

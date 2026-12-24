@@ -44,6 +44,23 @@ message GetModelSummaryResponse {
   ModelSummary summary = 1;
 }
 
+message GetBracketRequest {
+  int32 season = 1;
+}
+
+message GetBracketResponse {
+  UserBracket bracket = 1;
+}
+
+message SaveBracketRequest {
+  int32 season = 1;
+  string picks_json = 2;
+}
+
+message SaveBracketResponse {
+  UserBracket bracket = 1;
+}
+
 message GetOpsStateRequest {}
 
 message GetOpsStateResponse {
@@ -76,18 +93,40 @@ message LoginResponse {
   Session session = 1;
 }
 
+message RegisterRequest {
+  string name = 1;
+  string email = 2;
+  string password = 3;
+}
+
+message RegisterResponse {
+  Session session = 1;
+}
+
+message SignInRequest {
+  string email = 1;
+  string password = 2;
+}
+
+message SignInResponse {
+  Session session = 1;
+}
+
 message LogoutRequest {}
 
 message LogoutResponse {
   bool ok = 1;
 }
 
-// BoardService is the public read surface.
+// BoardService is the signed-in read and bracket surface.
 service BoardService {
   rpc GetBoard(GetBoardRequest) returns (GetBoardResponse);
   rpc GetGame(GetGameRequest) returns (GetGameResponse);
   rpc GetModelSummary(GetModelSummaryRequest) returns (GetModelSummaryResponse);
   rpc GetNews(GetNewsRequest) returns (GetNewsResponse);
+  // GetBracket and SaveBracket require a registered visitor account.
+  rpc GetBracket(GetBracketRequest) returns (GetBracketResponse);
+  rpc SaveBracket(SaveBracketRequest) returns (SaveBracketResponse);
 }
 
 // OpsService is the operator surface. Anonymous callers may read state.
@@ -97,9 +136,14 @@ service OpsService {
   rpc TriggerModel(TriggerModelRequest) returns (JobResponse);
 }
 
-// AuthService owns the operator session.
+// AuthService owns the operator and visitor sessions.
 service AuthService {
   rpc GetSession(GetSessionRequest) returns (GetSessionResponse);
+  // Login opens an operator session with the server password.
   rpc Login(LoginRequest) returns (LoginResponse);
+  // Register creates a visitor account and opens its session.
+  rpc Register(RegisterRequest) returns (RegisterResponse);
+  // SignIn opens a visitor session with email and password.
+  rpc SignIn(SignInRequest) returns (SignInResponse);
   rpc Logout(LogoutRequest) returns (LogoutResponse);
 }

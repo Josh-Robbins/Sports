@@ -378,6 +378,50 @@ var (
 		Columns:    TournamentsColumns,
 		PrimaryKey: []*schema.Column{TournamentsColumns[0]},
 	}
+	// UsersColumns holds the columns for the "users" table.
+	UsersColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "email", Type: field.TypeString, Unique: true, Size: 254},
+		{Name: "name", Type: field.TypeString, Size: 80},
+		{Name: "password_hash", Type: field.TypeString},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+	}
+	// UsersTable holds the schema information for the "users" table.
+	UsersTable = &schema.Table{
+		Name:       "users",
+		Columns:    UsersColumns,
+		PrimaryKey: []*schema.Column{UsersColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "user_created_at",
+				Unique:  false,
+				Columns: []*schema.Column{UsersColumns[4]},
+			},
+		},
+	}
+	// UserBracketsColumns holds the columns for the "user_brackets" table.
+	UserBracketsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "user_id", Type: field.TypeInt64},
+		{Name: "season", Type: field.TypeInt},
+		{Name: "picks_json", Type: field.TypeString, Default: "{}"},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "updated_at", Type: field.TypeTime},
+	}
+	// UserBracketsTable holds the schema information for the "user_brackets" table.
+	UserBracketsTable = &schema.Table{
+		Name:       "user_brackets",
+		Columns:    UserBracketsColumns,
+		PrimaryKey: []*schema.Column{UserBracketsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "userbracket_user_id_season",
+				Unique:  true,
+				Columns: []*schema.Column{UserBracketsColumns[1], UserBracketsColumns[2]},
+			},
+		},
+	}
 	// Tables holds all the tables in the schema.
 	Tables = []*schema.Table{
 		GamesTable,
@@ -394,6 +438,8 @@ var (
 		TeamsTable,
 		TeamStatsTable,
 		TournamentsTable,
+		UsersTable,
+		UserBracketsTable,
 	}
 )
 

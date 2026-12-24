@@ -2,6 +2,7 @@ import { fromJson } from "@bufbuild/protobuf"
 import { EventEnvelopeSchema, EventKind } from "../gen/live/v1/events_pb"
 import { BoardSchema } from "../gen/live/v1/domain_pb"
 import { boardClient, controlClient } from "./client"
+import { reportUnauthorized } from "./unauthorized"
 
 export type LiveStatus = "connecting" | "live" | "recovering" | "offline"
 
@@ -106,10 +107,14 @@ class LiveClient {
         this.wasLive = true
         this.handle(event as MessageEvent<string>)
       })
-    } catch {
+    } catch (error) {
       if (!this.stopped) {
-        this.setStatus("recovering")
-        this.scheduleReconnect()
+        if (reportUnauthorized(error)) {
+          this.stop()
+        } else {
+          this.setStatus("recovering")
+          this.scheduleReconnect()
+        }
       }
     } finally {
       this.starting = false
@@ -151,7 +156,9 @@ class LiveClient {
           this.emit(response.board)
         }
       })
-      .catch(() => undefined)
+      .catch((error) => {
+        reportUnauthorized(error)
+      })
   }
 
   private handle(event: MessageEvent<string>): void {

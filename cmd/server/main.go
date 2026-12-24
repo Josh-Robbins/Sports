@@ -104,7 +104,7 @@ func main() {
 	router := server.New(
 		&api.BoardServer{Store: board},
 		&api.OpsServer{Store: board, Jobs: enqueuer},
-		&api.AuthServer{Auth: sessions},
+		&api.AuthServer{Auth: sessions, Store: board},
 		&api.ControlServer{Hub: eventHub, Streams: registry},
 		sessions,
 		streamHandler,
