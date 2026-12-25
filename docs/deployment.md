@@ -152,3 +152,9 @@ The VPS overlay always uses production cookies and HTTPS ingress.
 - **Commit and images:** deployed local `main` commit `7582db4` (source archive SHA-256 `60fca8d7426a3fe682f7b80f2c3477d52cbf50ed89f8cee3f190eb433f6e1493`). Built `ncaa-live-api:7582db4` (image ID `sha256:13623a6a6562b3a293d2ca6e37597f814e04b7670468c524f9504b7cedbc6a16`) and `ncaa-live-worker:7582db4` (image ID `sha256:b9d419fd3ac346eba8f3ed5e19c4ee6b9375663ca062d11b536b58ee4d77ee17`); `.env` sets `LIVE_IMAGE_TAG=7582db4`. Naming preflight passed before build; `up -d --wait` succeeded; the seed exited 0; the naming audit passed with 19 containers.
 - **Live checks:** `/healthz` and `/readyz` returned 200. `GetSession` returned `operatorConfigured: true`. Headless browser checks at 1440x900 and 390x844 found the new splash text, no old "saves in this browser" text, the Ops password form without the `LIVE_OPERATOR_PASSWORD` note, no page overflow and no console errors.
 - **Rollback:** set `LIVE_IMAGE_TAG=6adb2ec` in `.env` and run `docker compose -p ncaa-live -f compose.yaml -f compose.vps.yaml up -d --wait --wait-timeout 180`. The previous images remain on the VPS.
+
+### 2026-12-25 — remove old rollback images
+
+- **Cleanup:** removed the older rollback images `ncaa-live-api:6adb2ec`, `ncaa-live-worker:6adb2ec`, `ncaa-live-api:8a40531-ui2` and `ncaa-live-worker:8a40531-ui2` from the VPS. Only `ncaa-live-api:7582db4` and `ncaa-live-worker:7582db4` remain, matching `LIVE_IMAGE_TAG=7582db4` in `/opt/sites/ncaa-live/.env`.
+- **Checks:** `ncaa-api-v1` (healthy), `ncaa-worker-v1` and `ncaa-db-v1` (healthy) stay up; the naming audit passed with 19 containers. HTTPS `/`, `/healthz` and `/readyz` returned 200, and `GetSession` returned `operatorConfigured: true`.
+- **Rollback:** the earlier `6adb2ec` and `8a40531-ui2` tags are gone. To roll back, rebuild the chosen earlier commit and set `LIVE_IMAGE_TAG` to its short SHA.
