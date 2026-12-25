@@ -8,6 +8,7 @@ x-logging: &logging
 
 services:
   postgres:
+    container_name: ncaa-db-v1
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: live
@@ -25,6 +26,7 @@ services:
     networks: [backend]
 
   seed:
+    container_name: ncaa-seed-v1
     image: ncaa-live-api:${LIVE_IMAGE_TAG:-local}
     build:
       context: .
@@ -44,6 +46,7 @@ services:
     logging: *logging
 
   api:
+    container_name: ncaa-api-v1
     image: ncaa-live-api:${LIVE_IMAGE_TAG:-local}
     build:
       context: .
@@ -77,6 +80,7 @@ services:
     restart: unless-stopped
 
   worker:
+    container_name: ncaa-worker-v1
     image: ncaa-live-worker:${LIVE_IMAGE_TAG:-local}
     build:
       context: ./worker

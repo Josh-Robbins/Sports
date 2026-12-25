@@ -42,12 +42,24 @@ commit. The build generates all protobuf contracts inside Docker.
 
 ```bash
 export LIVE_IMAGE_TAG=REVIEWED_COMMIT
+servercheap-naming-check --compose -p ncaa-live -f /opt/sites/ncaa-live/compose.yaml -f /opt/sites/ncaa-live/compose.vps.yaml --env-file /opt/sites/ncaa-live/.env
 docker compose -p ncaa-live -f compose.yaml -f compose.vps.yaml config --quiet
 docker compose -p ncaa-live -f compose.yaml -f compose.vps.yaml build
 docker compose -p ncaa-live -f compose.yaml -f compose.vps.yaml up -d --wait --wait-timeout 180
 docker compose -p ncaa-live -f compose.yaml -f compose.vps.yaml ps
 docker compose -p ncaa-live -f compose.yaml -f compose.vps.yaml logs --tail=100 api worker
+servercheap-naming-check
 ```
+
+Stop if the naming preflight fails; use the exact project, Compose files and
+environment file shown above. After deployment, run the full
+`servercheap-naming-check` audit (with `sudo` when the account lacks Docker
+access). The VPS naming policy is `/etc/servercheap/NAMING.md`, with the registry
+in `/etc/servercheap/naming.json`. The stack sets explicit `container_name`
+entries: `ncaa-db-v1` (`postgres`), `ncaa-api-v1` (`api`), `ncaa-worker-v1`
+(`worker`) and the one-shot `ncaa-seed-v1` (`seed`). The `ncaa-live` project name
+and the existing network and volume names are registered compatibility
+exceptions; do not rename them.
 
 The one-shot `seed` service creates/migrates the Ent schema and source schedules.
 It does **not** install fictional sample games. API and worker start after it
@@ -116,3 +128,12 @@ The VPS overlay always uses production cookies and HTTPS ingress.
 - **Checks performed:** HTTPS `/`, `/readyz`, `/healthz`, SPA routes, hashed asset caching, HTTP-to-HTTPS redirect, missing-asset 404, Connect-RPC `GetBoard`, `GetGame`, `GetNews`, `GetModelSummary`, `GetOpsState`, `OpenStream`, SSE `/live` with a 60-second keep-alive, operator login, wrong-password 401 and unauthenticated write 403. The worker completed three ingest runs (`ncaa-bracket`, `ncaa-stats`, `espn-news`, all outcome `updated`) and one model run (63 predictions applied). Existing sites on the shared Traefik were checked before and after the proxy reload.
 - **Rollback:** stop `ncaa-live` (`docker compose -p ncaa-live -f compose.yaml -f compose.vps.yaml stop`), start `official-cbb` (`docker compose -p official-cbb -f /home/dev/apps/official-cbb/compose.prod.yaml start`), and verify `https://ncaa.covalentdesigns.com/`. To remove the new proxy membership, restore `/opt/traefik/docker-compose.yml.bak.ncaa-20261224` and reconcile the `traefik` service. Keep the new volumes unless the rollback is permanent.
 - **Pending:** the VPS reports a reboot-required flag. Plan OS updates and a reboot for a maintenance window with backup and access checks.
+
+### 2026-12-25 — VPS naming cleanup and UI deploy
+
+- **Naming policy:** The VPS enforces `/etc/servercheap/NAMING.md`, with the registry in `/etc/servercheap/naming.json`. Persistent containers use the `v1` generation names: `ncaa-db-v1` (`postgres`), `ncaa-api-v1` (`api`), `ncaa-worker-v1` (`worker`) and the one-shot `ncaa-seed-v1` (`seed`). `compose.yaml` sets these as explicit `container_name` entries. The Compose project stays `ncaa-live`; existing networks (`ncaa-live-edge`, `ncaa-live_backend`, `ncaa-live_egress`) and volumes (`ncaa-live_pgdata`, `ncaa-live_snapshots`) are approved compatibility exceptions and keep their names.
+- **Shared VPS layout:** Sites are under `/opt/sites/<app>`. Traefik is at `/opt/traefik` with containers `traefik-v1` and `traefik-socket-v1`; it still attaches to `ncaa-live-edge`. Agent instructions are in `/opt/AGENTS.md`; deployment helpers, Git repositories and secrets are under `/opt/deploy`, `/opt/git` and `/opt/secrets`.
+- **Current images:** `ncaa-live-api:8a40531-ui2` (image ID `sha256:c3579f784dee52d74af8af4a9c7a71a1d95317ec929798db074abb2da40a01a2`) and `ncaa-live-worker:8a40531-ui2` (image ID `sha256:e67ea15599b6077f4a0a3e3e0c9bc187cb70454ca53b512236fdd56212ac15ba`). `/opt/sites/ncaa-live/.env` sets `LIVE_IMAGE_TAG=8a40531-ui2`. This tag includes the phone table fix.
+- **Naming checks:** Preflight `servercheap-naming-check --compose -p ncaa-live -f /opt/sites/ncaa-live/compose.yaml -f /opt/sites/ncaa-live/compose.vps.yaml --env-file /opt/sites/ncaa-live/.env` passed. The full audit passed with 18 containers, 10 projects, 16 networks and 9 volumes. The hourly `servercheap-naming-check.timer` is active and its last run passed.
+- **Cleanup and reboot:** The VPS rebooted on 2026-12-25; `/var/run/reboot-required` is gone. The old `official-cbb` directory and SQLite backup under `/home/dev`, the old `8a40531` image tags and release archives, and the old Traefik Compose backups were removed. HTTPS `/`, `/healthz` and `/readyz` returned 200 after the reboot.
+- **Rollback:** The `official-cbb` stack and the `8a40531` images are no longer on the VPS, so the 2026-12-24 rollback steps are no longer available. To roll back the application, rebuild the chosen earlier commit, set `LIVE_IMAGE_TAG`, and reconcile the `ncaa-live` Compose project from `/opt/sites/ncaa-live`.
