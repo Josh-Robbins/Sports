@@ -168,7 +168,7 @@ type AuthServer struct {
 
 // GetSession reports whether the caller is signed in.
 func (s *AuthServer) GetSession(ctx context.Context, _ *connect.Request[livev1.GetSessionRequest]) (*connect.Response[livev1.GetSessionResponse], error) {
-	view := &livev1.Session{}
+	view := &livev1.Session{OperatorConfigured: s.Auth.Enabled()}
 	if session, ok := auth.CurrentSession(ctx); ok {
 		view.Operator = session.Operator
 		view.UserId = session.UserID
@@ -199,9 +199,10 @@ func (s *AuthServer) Login(ctx context.Context, req *connect.Request[livev1.Logi
 	token, expires := s.Auth.IssueOperator()
 	resp := connect.NewResponse(&livev1.LoginResponse{
 		Session: &livev1.Session{
-			Operator:  true,
-			ExpiresAt: expires.UTC().Format(time.RFC3339),
-			Name:      "operator",
+			Operator:           true,
+			ExpiresAt:          expires.UTC().Format(time.RFC3339),
+			Name:               "operator",
+			OperatorConfigured: s.Auth.Enabled(),
 		},
 	})
 	resp.Header().Set("Set-Cookie", s.Auth.Cookie(token, expires).String())
@@ -248,7 +249,7 @@ func (s *AuthServer) Register(ctx context.Context, req *connect.Request[livev1.R
 	}
 	s.resetFailures(limitKey)
 	token, expires := s.Auth.IssueUser(int64(row.ID), row.Email, row.Name)
-	resp := connect.NewResponse(&livev1.RegisterResponse{Session: sessionForUser(row, expires)})
+	resp := connect.NewResponse(&livev1.RegisterResponse{Session: s.sessionForUser(row, expires)})
 	resp.Header().Set("Set-Cookie", s.Auth.Cookie(token, expires).String())
 	return resp, nil
 }
@@ -295,7 +296,7 @@ func (s *AuthServer) SignIn(ctx context.Context, req *connect.Request[livev1.Sig
 	}
 	s.resetFailures(ipKey, userKey)
 	token, expires := s.Auth.IssueUser(int64(row.ID), row.Email, row.Name)
-	resp := connect.NewResponse(&livev1.SignInResponse{Session: sessionForUser(row, expires)})
+	resp := connect.NewResponse(&livev1.SignInResponse{Session: s.sessionForUser(row, expires)})
 	resp.Header().Set("Set-Cookie", s.Auth.Cookie(token, expires).String())
 	return resp, nil
 }
@@ -310,13 +311,14 @@ func (s *AuthServer) Logout(_ context.Context, req *connect.Request[livev1.Logou
 	return resp, nil
 }
 
-func sessionForUser(row *ent.User, expires time.Time) *livev1.Session {
+func (s *AuthServer) sessionForUser(row *ent.User, expires time.Time) *livev1.Session {
 	return &livev1.Session{
-		Operator:  false,
-		UserId:    int64(row.ID),
-		Email:     row.Email,
-		Name:      row.Name,
-		ExpiresAt: expires.UTC().Format(time.RFC3339),
+		Operator:           false,
+		UserId:             int64(row.ID),
+		Email:              row.Email,
+		Name:               row.Name,
+		ExpiresAt:          expires.UTC().Format(time.RFC3339),
+		OperatorConfigured: s.Auth.Enabled(),
 	}
 }
 

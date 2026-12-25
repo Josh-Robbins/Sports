@@ -29,6 +29,7 @@ function OpsPage() {
 
   const sessionQuery = useSession()
   const operator = sessionQuery.data?.operator ?? false
+  const operatorConfigured = sessionQuery.data?.operatorConfigured !== false
   const signOut = useSignOut()
 
   const opsQuery = useQuery({
@@ -174,9 +175,11 @@ function OpsPage() {
             <button className="button" type="submit" disabled={login.isPending}>
               Sign in
             </button>
-            <p className="muted small">
-              Set <code>LIVE_OPERATOR_PASSWORD</code> on the server to enable this form.
-            </p>
+            {!operatorConfigured ? (
+              <p className="muted small">
+                Set <code>LIVE_OPERATOR_PASSWORD</code> on the server to enable this form.
+              </p>
+            ) : null}
           </form>
         )}
         {message ? (

@@ -203,6 +203,8 @@ message Session {
   string name = 3;
   string email = 4;
   int64 user_id = 5;
+  // operator_configured reports whether the server has an operator password.
+  bool operator_configured = 6;
 }
 
 // UserBracket is the signed-in account's saved picks for one season.

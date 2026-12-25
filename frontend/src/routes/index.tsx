@@ -51,7 +51,7 @@ const STEPS = [
   {
     number: "2",
     title: "Fill out your bracket",
-    body: "Pick every game, or start from the model's picks and change what you see differently. Your bracket saves in this browser."
+    body: "Pick every game, or start from the model's picks and change what you see differently. Your bracket saves to your account and syncs across devices."
   },
   {
     number: "3",
